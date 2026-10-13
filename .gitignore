@@ -1,0 +1,18 @@
+# Files git should not track: things that are generated, or that belong to
+# one person's machine rather than to the project.
+
+# The virtual environment. Everyone creates their own (see README).
+.venv/
+
+# Python's cache of compiled files.
+__pycache__/
+
+# Created by "pip install -e .".
+*.egg-info/
+
+# Pytest's cache.
+.pytest_cache/
+
+# Claude Code's per-machine settings. launch.json points at this machine's
+# virtual environment, so it would not work for anyone else.
+.claude/

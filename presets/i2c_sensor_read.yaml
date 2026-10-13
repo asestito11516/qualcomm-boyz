@@ -1,0 +1,66 @@
+# I2C sensor read: checks a device on the I2C bus in three steps.
+#
+#   1. Is anything answering at the sensor's address?
+#   2. Is it the right device? (its ID register holds the expected value)
+#   3. Is it giving a sensible reading? (temperature inside a range)
+#
+# Each step narrows down a different fault: a missing device fails step 1,
+# the wrong device fails step 2, and a faulty one fails step 3.
+#
+# Field reference: see "Writing a new preset" in README.md.
+
+schema_version: 1
+id: i2c_sensor_read   # must be the file name without ".yaml"
+name: I2C sensor read
+description: >
+  Checks that a temperature sensor answers on the I2C bus, identifies itself
+  correctly and reports a reading inside the expected range.
+
+# The address and register map below are placeholders for the simulated
+# sensor; update them once the simulated device defines its registers.
+connections:
+  i2c:
+    sensor:
+      address: 0x48      # the device's address on the bus (hexadecimal)
+      speed_hz: 100000   # bus clock: 100 kHz, the standard speed
+
+# This test uses no GPIO pins, so allowed_pins is left out. The only thing
+# the agent may talk to is the one address listed here.
+limits:
+  allowed_i2c_addresses: [0x48]
+  voltage: { min: 0.0, max: 3.3 }   # volts
+  max_reruns: 3                     # re-runs allowed without asking
+
+steps:
+  # 1. Does the device answer?
+  - id: find_sensor
+    action: i2c_scan
+    device: sensor
+    measure: sensor_present
+    expect: true
+
+  # 2. Is it the device we think it is? Read one byte from the ID register
+  #    and require an exact value.
+  - id: read_id
+    action: i2c_read
+    device: sensor
+    register: 0x00
+    measure: device_id
+    expect: 0xA5
+
+  # 3. Is the reading sensible? The sensor sends temperature as a two-byte
+  #    whole number in hundredths of a degree, so 2350 means 23.50 degC.
+  #    "scale" converts it, and min/max are compared after the conversion.
+  - id: read_temperature
+    action: i2c_read
+    device: sensor
+    register: 0x01
+    length: 2        # bytes to read
+    scale: 0.01      # reported value = raw reading x 0.01
+    unit: degC       # label shown next to the value
+    measure: temperature
+    min: 15.0        # passes between 15 and 35 degC (room temperature)
+    max: 35.0
+
+# Measurements to show in the results. Each must be a "measure" name above.
+report: [sensor_present, device_id, temperature]

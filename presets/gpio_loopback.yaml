@@ -1,0 +1,70 @@
+# GPIO loopback: the simplest pin test.
+#
+# The station drives one pin and reads another. The two are wired together
+# through the device under test, so if the path is good the second pin
+# always copies the first. A stuck or broken pin shows up as a mismatch.
+#
+# Field reference: see "Writing a new preset" in README.md.
+
+# Format version. Always 1 for now.
+schema_version: 1
+
+# Must be the file name without ".yaml".
+id: gpio_loopback
+
+# Shown to the engineer in the preset list.
+name: GPIO loopback
+
+# ">" joins the indented lines below into one paragraph.
+description: >
+  Drives one pin high then low and checks that a second pin, wired to the
+  first through the device under test, follows it.
+
+# Names for the pins this test touches. Steps use the names, so moving the
+# test to other pins means changing only these two lines (and the limits).
+connections:
+  pins:
+    drive: D2   # output: the station sets this pin
+    sense: D3   # input: the station reads this pin
+
+# What the agent may do. The validator rejects the file if a connection
+# above is not listed here.
+limits:
+  allowed_pins: [D2, D3]
+  voltage: { min: 0.0, max: 3.3 }   # volts
+  max_reruns: 2                     # re-runs allowed without asking
+
+# Run in order, top to bottom. Each step needs its own id.
+steps:
+  # First half: drive high and expect to read high.
+  - id: drive_high
+    action: gpio_write
+    pin: drive
+    value: high
+  # Give the signal time to settle before reading it.
+  - id: settle_high
+    action: delay
+    ms: 10
+  - id: read_high
+    action: gpio_read
+    pin: sense
+    measure: sense_when_high   # name the reading is stored under
+    expect: high               # the step passes if the reading is high
+
+  # Second half: the same again with low. Testing both levels catches a pin
+  # that is stuck high, which the first half alone would pass.
+  - id: drive_low
+    action: gpio_write
+    pin: drive
+    value: low
+  - id: settle_low
+    action: delay
+    ms: 10
+  - id: read_low
+    action: gpio_read
+    pin: sense
+    measure: sense_when_low
+    expect: low
+
+# Measurements to show in the results. Each must be a "measure" name above.
+report: [sense_when_high, sense_when_low]
