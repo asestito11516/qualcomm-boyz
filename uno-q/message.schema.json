@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "UNO Q inter-node message v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "message_id", "run_id", "step", "source", "target", "payload", "timestamp"],
+  "properties": {
+    "version": {"const": 1},
+    "message_id": {"type": "string", "minLength": 1, "maxLength": 128},
+    "run_id": {"type": "string", "minLength": 1, "maxLength": 128},
+    "step": {"enum": ["execute", "measure", "classify", "report"]},
+    "source": {"enum": ["client", "executor", "monitor", "triage"]},
+    "target": {"enum": ["executor", "monitor", "triage", "reasoner_reporter"]},
+    "payload": {"type": "object"},
+    "timestamp": {"type": "string", "format": "date-time", "pattern": "(Z|\\+00:00)$"}
+  },
+  "oneOf": [
+    {"properties": {"target": {"const": "executor"}, "step": {"const": "execute"}, "source": {"const": "client"}}},
+    {"properties": {"target": {"const": "monitor"}, "step": {"const": "measure"}, "source": {"const": "executor"}}},
+    {"properties": {"target": {"const": "triage"}, "step": {"const": "classify"}, "source": {"const": "monitor"}}},
+    {"properties": {"target": {"const": "reasoner_reporter"}, "step": {"const": "report"}, "source": {"const": "triage"}}}
+  ]
+}
