@@ -1,0 +1,9 @@
+{
+  "enabled": true,
+  "fault_type": "stuck_pin",
+  "label": "GPIO pin stuck high",
+  "parameters": {
+    "pin": 2,
+    "stuck_value": 1
+  }
+}

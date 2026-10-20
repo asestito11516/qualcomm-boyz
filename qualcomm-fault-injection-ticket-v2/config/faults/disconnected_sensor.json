@@ -1,0 +1,8 @@
+{
+  "enabled": true,
+  "fault_type": "disconnected_sensor",
+  "label": "Temperature sensor disconnected",
+  "parameters": {
+    "sensor": "temperature"
+  }
+}

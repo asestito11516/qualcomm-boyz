@@ -1,0 +1,8 @@
+{
+  "enabled": true,
+  "fault_type": "out_of_range_voltage",
+  "label": "Voltage above expected range",
+  "parameters": {
+    "voltage_v": 5.0
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "enabled": true,
+  "fault_type": "signal_noise",
+  "label": "Deterministic signal noise",
+  "parameters": {
+    "amplitude": 0.25,
+    "seed": 620
+  }
+}

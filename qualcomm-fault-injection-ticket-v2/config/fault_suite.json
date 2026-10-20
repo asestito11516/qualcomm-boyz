@@ -1,0 +1,59 @@
+{
+  "station_id": "station-1",
+  "cases": [
+    {
+      "name": "baseline",
+      "sample_count": 5
+    },
+    {
+      "name": "stuck pin",
+      "sample_count": 5,
+      "fault": {
+        "enabled": true,
+        "fault_type": "stuck_pin",
+        "label": "GPIO pin stuck high",
+        "parameters": {
+          "pin": 2,
+          "stuck_value": 1
+        }
+      }
+    },
+    {
+      "name": "disconnected sensor",
+      "sample_count": 5,
+      "fault": {
+        "enabled": true,
+        "fault_type": "disconnected_sensor",
+        "label": "Temperature sensor disconnected",
+        "parameters": {
+          "sensor": "temperature"
+        }
+      }
+    },
+    {
+      "name": "out of range voltage",
+      "sample_count": 5,
+      "fault": {
+        "enabled": true,
+        "fault_type": "out_of_range_voltage",
+        "label": "Voltage above expected range",
+        "parameters": {
+          "voltage_v": 5.0
+        }
+      }
+    },
+    {
+      "name": "signal noise",
+      "sample_count": 5,
+      "fault": {
+        "enabled": true,
+        "fault_type": "signal_noise",
+        "label": "Deterministic signal noise",
+        "parameters": {
+          "amplitude": 0.25,
+          "seed": 620
+        }
+      }
+    }
+  ]
+}
