@@ -1,4 +1,5 @@
 import json
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -6,6 +7,7 @@ from pathlib import Path
 from contract import envelope, validate
 from node import Node
 from roles import process
+from orchestrator import Orchestrator
 
 
 class ContractAndRecoveryTests(unittest.TestCase):
@@ -56,7 +58,10 @@ class ContractAndRecoveryTests(unittest.TestCase):
     def test_classifier_handles_fault_and_missing_evidence(self):
         for reference, expected in (({}, "unknown"),
                                      ({"voltage_v": 5, "min_v": 3, "max_v": 3.6}, "voltage_out_of_range")):
-            result = process("triage", {"payload": {"reference": reference}})
+            db = sqlite3.connect(":memory:")
+            self.addCleanup(db.close)
+            result = process("triage", envelope("test", "triage", {"reference": reference}, "monitor"),
+                             Orchestrator(db))
             self.assertEqual(result["triage"]["classification"], expected)
 
 

@@ -122,3 +122,43 @@ Submit a run using the executor endpoint:
 python -c "from contract import envelope; from demo import request; print(request('http://127.0.0.1:8711/messages', envelope('manual-1', 'executor', {'trace': []})))"
 Invoke-RestMethod http://127.0.0.1:8714/results
 ```
+
+## Action permissions (SCRUM-21)
+
+`action_policy.json` is the trusted action-to-tier mapping. `orchestrator.py`
+checks it before adapter dispatch; agent-supplied tiers and approval flags have
+no authority. Unknown actions fail closed. Tier 1 runs automatically. Tier 2
+runs automatically only with exactly the configured numeric arguments within
+inclusive bounds; authorization, completion, denial and failure are durably
+logged in SQLite `action_audit`. The reversible example only sets a simulated
+voltage in result evidence, bounded to 0–5 V; it never configures a real board.
+Tier 3 requires a local operator approval and pauses the message in
+`awaiting_approval`, without forwarding it downstream.
+
+Example request payloads:
+
+```json
+{"action": "set_simulated_voltage", "arguments": {"voltage_v": 3.3}}
+{"action": "start_hardware", "arguments": {}}
+```
+
+Inspect `/results`, then on the trusted host run:
+
+```powershell
+python approve.py data/executor.sqlite3 MESSAGE_ID
+```
+
+The command displays the persisted request and asks the operator to type
+`APPROVE`. Approval is bound to that immutable message ID and consumed before
+execution. A crash after consumption requires manual reconciliation; approval
+cannot authorize automatic replay. No HTTP approval endpoint exists. Protect
+the database, policy files, and local operator shell from agent access: the
+existing unauthenticated HTTP transport is not a human identity mechanism.
+Audit entries describe permission and execution attempts, not exactly-once
+physical effects. Hardware and deletion adapters are intentionally uninstalled;
+even approved requests fail until trusted adapters are implemented with hardware
+limits, reconciliation, and safe-stop behavior. Never register agent-provided
+callbacks or expose the operator command as an agent tool.
+
+Tests include forged LLM approval/tier claims, blocked adapter invocation,
+unknown actions, reversible bounds/auditing, and approval replay after restart.

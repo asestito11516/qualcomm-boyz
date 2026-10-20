@@ -10,6 +10,7 @@ from pathlib import Path
 
 from contract import MAX_MESSAGE_BYTES, ROLES, envelope, validate
 from roles import process
+from orchestrator import ApprovalRequired, Orchestrator
 
 
 class Node:
@@ -36,6 +37,7 @@ class Node:
         if not saved:
             self.db.execute("INSERT INTO metadata VALUES (?)", (role,))
         self.db.commit()
+        self.orchestrator = Orchestrator(self.db)
 
     def receive(self, message):
         validate(message)
@@ -60,7 +62,7 @@ class Node:
         for message_id, body in pending:
             message = json.loads(body)
             try:
-                payload = process(self.role, message)
+                payload = process(self.role, message, self.orchestrator)
                 outgoing = None
                 index = ROLES.index(self.role)
                 if index < len(ROLES) - 1:
@@ -72,6 +74,10 @@ class Node:
                         self.db.execute("INSERT OR IGNORE INTO outbox(id,body) VALUES (?,?)",
                                         (outgoing["message_id"], json.dumps(outgoing)))
                     self.db.execute("UPDATE inbox SET state='done',result=? WHERE id=?", (json.dumps(payload), message_id))
+            except ApprovalRequired as exc:
+                with self.lock, self.db:
+                    self.db.execute("UPDATE inbox SET state='awaiting_approval',error=? WHERE id=?",
+                                    (str(exc), message_id))
             except Exception as exc:
                 with self.lock, self.db:
                     self.db.execute("UPDATE inbox SET state='error',error=? WHERE id=?", (str(exc), message_id))
