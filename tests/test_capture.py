@@ -3,7 +3,7 @@ import os
 
 import pytest
 
-from log_capture.node import NodeCapture
+from log_capture.agent import NodeCapture
 from log_capture.store import CaptureStore
 
 
