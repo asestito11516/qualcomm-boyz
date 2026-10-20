@@ -1,11 +1,12 @@
-"""Command line: validate preset files, or serve the preset picker.
+"""Command line: validate presets, evaluate runs, or serve the web page.
 
 Python runs this file when the package is started with "python -m
-teststation". It only reads the command and hands off to loader.py or
-server.py; it holds no logic of its own.
+teststation". It only reads the command and hands off to loader.py,
+runs.py or server.py; it holds no logic of its own.
 
     python -m teststation validate [FILES OR FOLDERS...]
-    python -m teststation serve [--presets DIR] [--host HOST] [--port PORT]
+    python -m teststation evaluate [FILES OR FOLDERS...] [--presets DIR]
+    python -m teststation serve [--presets DIR] [--runs DIR] [--host HOST] [--port PORT]
 """
 
 import argparse
@@ -13,6 +14,30 @@ import sys
 from pathlib import Path
 
 from .loader import PresetError, load_preset
+from .runs import RunError, record_verdict
+
+
+#####################################################
+# Turns the files and folders named on the command line into a list of
+# files.
+#
+# A folder stands for every .yaml file in it; this also means the
+# commands work in shells that do not expand "*.yaml" themselves
+# (PowerShell).
+#
+# In:  paths   - the paths given on the command line, possibly empty
+#      default - the folder to use when none were given
+# Out: the list of files, folders expanded in file-name order
+#
+#####################################################
+def _collect(paths, default):
+    files = []
+    for target in paths or [Path(default)]:
+        if target.is_dir():
+            files.extend(sorted(target.glob("*.yaml")))
+        else:
+            files.append(target)
+    return files
 
 
 #####################################################
@@ -26,15 +51,7 @@ from .loader import PresetError, load_preset
 #
 #####################################################
 def _validate(args):
-    # Build the list of files to check. With no arguments, use presets/.
-    # A folder stands for every .yaml file in it; this also means the command
-    # works in shells that do not expand "*.yaml" themselves (PowerShell).
-    files = []
-    for target in args.paths or [Path("presets")]:
-        if target.is_dir():
-            files.extend(sorted(target.glob("*.yaml")))
-        else:
-            files.append(target)
+    files = _collect(args.paths, "presets")
     if not files:
         print("no preset files found", file=sys.stderr)
         return 1
@@ -56,6 +73,49 @@ def _validate(args):
 
 
 #####################################################
+# Handles the "evaluate" command: decides the verdict on each run file,
+# stores it in the file and prints it.
+#
+# In:  args - the parsed command line; args.paths is the list of files
+#             and folders to evaluate (empty means runs/), and
+#             args.presets is where to find the presets
+# Out: the exit code: 0 if every run passed, 1 if any failed, could not
+#      be evaluated, or no files were found
+#
+#####################################################
+def _evaluate(args):
+    files = _collect(args.paths, "runs")
+    if not files:
+        print("no run files found", file=sys.stderr)
+        return 1
+
+    bad = 0
+    for path in files:
+        try:
+            verdict = record_verdict(path, args.presets)
+        except RunError as e:
+            bad += 1
+            print(e, file=sys.stderr)
+            continue
+        print(f"{path}: {verdict['result'].upper()}")
+        if verdict["result"] == "failed":
+            bad += 1
+        # Under a failed run, one line per step that let it down. A failed
+        # verdict is a result, not an error, so it goes to stdout.
+        for step in verdict["steps"]:
+            if step["status"] == "failed":
+                line = f"expected {step.get('expected', '?')}, got {step['actual']} at {step['time']}"
+            elif step["status"] == "missing":
+                line = f"expected {step.get('expected', 'a reading')}, but no reading was recorded"
+            else:
+                continue
+            if step.get("note") and step["status"] == "failed":
+                line += f" ({step['note']})"
+            print(f"  {step['step']} ({step['measure']}): {line}")
+    return 1 if bad else 0
+
+
+#####################################################
 # Handles the "serve" command: starts the web page and runs until
 # Ctrl+C.
 #
@@ -69,7 +129,7 @@ def _serve(args):
     # web server code it never uses.
     from .server import serve
 
-    serve(args.presets, args.host, args.port)
+    serve(args.presets, args.host, args.port, runs_dir=args.runs)
     return 0
 
 
@@ -94,8 +154,16 @@ def main(argv=None):
     # Remember which function handles this command.
     validate.set_defaults(func=_validate)
 
-    serve = sub.add_parser("serve", help="run the preset picker web page")
+    evaluate = sub.add_parser("evaluate", help="decide and store the verdict on run files")
+    evaluate.add_argument(
+        "paths", nargs="*", type=Path, help="files or directories (default: runs/)"
+    )
+    evaluate.add_argument("--presets", type=Path, default=Path("presets"))
+    evaluate.set_defaults(func=_evaluate)
+
+    serve = sub.add_parser("serve", help="run the presets and runs web page")
     serve.add_argument("--presets", type=Path, default=Path("presets"))
+    serve.add_argument("--runs", type=Path, default=Path("runs"))
     # 127.0.0.1 means "this machine only". Use 0.0.0.0 to allow other
     # machines on the network to open the page.
     serve.add_argument("--host", default="127.0.0.1")

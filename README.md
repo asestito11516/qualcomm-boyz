@@ -1,9 +1,10 @@
 # Agentic Test Stations on Arduino UNO Q
 
 Low-cost test stations for hardware engineers, built on a cluster of Arduino
-UNO Q boards. This repository currently contains the **preset format**: the
-YAML files that describe a test, the validator that checks them, and a small
-web page for browsing them.
+UNO Q boards. This repository currently contains the **preset format** (the
+YAML files that describe a test, and the validator that checks them), **limit
+evaluation** (comparing a run's readings with its preset to give a pass/fail
+verdict), and a small web page for browsing both.
 
 ## Setup
 
@@ -29,18 +30,21 @@ presets/my_test.yaml: steps[2].pin: 'led' is not declared in connections.pins
 presets/my_test.yaml: report[0]: no step measures 'led_state'
 ```
 
-Browse the presets in a browser at http://127.0.0.1:8000:
+Browse the presets and runs in a browser at http://127.0.0.1:8000:
 
 ```bash
 python -m teststation serve
 ```
 
-The page lists every preset and shows the connections, limits and steps of
-the one you select. Under "Validity checks" it lists each check the
+The page has two views, switched with the buttons at the top. **Presets**
+lists every preset and shows the connections, limits and steps of
+the one you select, and links to its runs. Under "Validity checks" it lists each check the
 validator makes and whether the file passed it, failed it (with the error
 messages) or was not checked because an earlier check failed. It re-reads
-the files on each refresh. Use `--host 0.0.0.0` to
-reach it from another machine, and `--presets DIR` to point it elsewhere.
+the files on each refresh. **Runs** shows each run's verdict (see
+[Runs and verdicts](#runs-and-verdicts)). Use `--host 0.0.0.0` to
+reach it from another machine, and `--presets DIR` or `--runs DIR` to point
+it elsewhere.
 
 From Python:
 
@@ -168,3 +172,99 @@ A step with none of them only records the reading.
 
 Field-level problems are reported first; cross-reference problems (the last
 five items) are reported once the fields themselves are valid.
+
+## Runs and verdicts
+
+A **run file** in `runs/` records one execution of a preset: which preset,
+which station, when, and the reading each measuring step took. Evaluating a
+run compares every reading with the limits its step sets in the preset, then
+writes the verdict back into the same file, so the verdict is stored with the
+run.
+
+```bash
+python -m teststation evaluate                      # every file in runs/
+python -m teststation evaluate runs/gpio_loopback_002.yaml
+```
+
+```
+runs/gpio_loopback_002.yaml: FAILED
+  read_low (sense_when_low): expected low, got high at 2026-10-19T09:20:47.030000+00:00
+```
+
+The command exits with status 1 if any run failed or could not be evaluated.
+The web page's Runs view shows the same verdict, with a table of the
+out-of-range values (expected, actual and time) and every step's verdict.
+
+The files in `runs/` now are examples written by hand, two or three per
+starter preset, until the station runner writes real ones. They cover a
+pass, a pin stuck high, a temperature out of range, the wrong device ID and a
+missing reading.
+
+From Python:
+
+```python
+from teststation import load_run, judge_run, record_verdict, RunError
+
+verdict = record_verdict("runs/gpio_loopback_002.yaml")   # raises RunError
+verdict["result"]                                         # "passed" or "failed"
+```
+
+`evaluate(preset, readings)` in `verdict.py` does the comparison on its own,
+without touching files, for the station runner to call.
+
+### Run file
+
+```yaml
+preset: gpio_loopback
+station: uno-q-02
+started_at: 2026-10-19T09:20:47Z
+readings:
+  - step: read_high
+    value: high
+    time: 2026-10-19T09:20:47.015Z
+  - step: read_low
+    value: high
+    time: 2026-10-19T09:20:47.030Z
+```
+
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `preset` | yes | Id of the preset that was run. It must exist in `presets/` and be valid. |
+| `station` | no | Which station ran it. |
+| `started_at` | no | When the run started. |
+| `readings` | yes | One entry per reading taken, in any order. |
+| `verdict` | no | Written by `teststation evaluate`; leave it out. |
+
+Each reading has the `step` id that took it, the `value`, and the `time` it
+was taken. Times must include a timezone, e.g. a trailing `Z` for UTC. The
+value is what the hardware gave:
+
+| Action | `value` |
+| --- | --- |
+| `gpio_read` | `high` or `low` |
+| `i2c_scan` | `true` if the device answered, `false` if not |
+| `i2c_read` | The raw whole number read (0 to 255 for 1 byte, 0 to 65535 for 2). It is multiplied by the step's `scale` before comparing. |
+
+A run file is rejected, rather than given a verdict, if a reading names a step
+the preset does not have, a step that takes no reading (`gpio_write`,
+`delay`), or a step that already has a reading in the run.
+
+### The verdict
+
+Every step of the preset gets one status:
+
+| Status | Meaning |
+| --- | --- |
+| `passed` | The reading met the step's `expect`, or lay within `min` and `max` (both inclusive). |
+| `failed` | It did not, or it is not a value the step could produce. |
+| `missing` | The step should have taken a reading, but the run has none. |
+| `recorded` | A reading was taken, but the step sets no limit. |
+| `no_reading` | The step takes no reading (`gpio_write`, `delay`). |
+
+The run passes only if no step is `failed` or `missing`. Each step's entry
+also holds `expected`, `actual` and `time`, plus a `note` such as `above the
+maximum of 35 degC`.
+
+Running `evaluate` again replaces the stored verdict. If a preset is edited
+after its runs were evaluated, the web page marks each stored verdict that
+would now come out differently, so you know to run `evaluate` again.

@@ -9,7 +9,23 @@ without knowing which file inside the package each name lives in.
 """
 
 from .loader import CHECKS, PresetError, check_preset, load_preset, scan_presets
+from .runs import Run, RunError, judge_run, load_run, record_verdict, scan_runs
 from .schema import Preset
+from .verdict import evaluate
 
 # The public names of the package.
-__all__ = ["CHECKS", "Preset", "PresetError", "check_preset", "load_preset", "scan_presets"]
+__all__ = [
+    "CHECKS",
+    "Preset",
+    "PresetError",
+    "Run",
+    "RunError",
+    "check_preset",
+    "evaluate",
+    "judge_run",
+    "load_preset",
+    "load_run",
+    "record_verdict",
+    "scan_presets",
+    "scan_runs",
+]

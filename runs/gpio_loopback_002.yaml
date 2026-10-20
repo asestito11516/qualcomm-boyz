@@ -1,0 +1,45 @@
+# Test run: the readings one station took while running a preset.
+# The verdict section is written by "teststation evaluate". Editing it by
+# hand changes nothing; run the command again instead.
+preset: gpio_loopback
+station: uno-q-02
+started_at: '2026-10-19T09:20:47+00:00'
+readings:
+- step: read_high
+  value: high
+  time: '2026-10-19T09:20:47.015000+00:00'
+- step: read_low
+  value: high
+  time: '2026-10-19T09:20:47.030000+00:00'
+verdict:
+  result: failed
+  evaluated_at: '2026-10-20T16:07:36.284617+00:00'
+  steps:
+  - step: drive_high
+    action: gpio_write
+    status: no_reading
+  - step: settle_high
+    action: delay
+    status: no_reading
+  - step: read_high
+    action: gpio_read
+    measure: sense_when_high
+    expected: high
+    status: passed
+    actual: high
+    value: high
+    time: '2026-10-19T09:20:47.015000+00:00'
+  - step: drive_low
+    action: gpio_write
+    status: no_reading
+  - step: settle_low
+    action: delay
+    status: no_reading
+  - step: read_low
+    action: gpio_read
+    measure: sense_when_low
+    expected: low
+    status: failed
+    actual: high
+    value: high
+    time: '2026-10-19T09:20:47.030000+00:00'
