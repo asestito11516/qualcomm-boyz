@@ -1,0 +1,8 @@
+{
+  "station_id": "station-4",
+  "max_voltage_v": 3.3,
+  "max_current_a": 0.02,
+  "allowed_pins": [2, 3, 4, 5],
+  "temperature_ceiling_c": 60.0,
+  "max_retries": 2
+}

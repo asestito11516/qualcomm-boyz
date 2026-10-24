@@ -1,3 +1,4 @@
+
 # Files git should not track: things that are generated, or that belong to
 # one person's machine rather than to the project.
 
@@ -16,3 +17,5 @@ __pycache__/
 # Claude Code's per-machine settings. launch.json points at this machine's
 # virtual environment, so it would not work for anyone else.
 .claude/
+
+uno-q/data/
