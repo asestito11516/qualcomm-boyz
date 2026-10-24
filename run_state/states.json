@@ -1,0 +1,15 @@
+{
+  "initial": "idle",
+  "states": {
+    "idle": {"start_run": "setup"},
+    "setup": {"set_simulated_voltage": "setup", "setup_complete": "run", "safe_hold": "safe_hold"},
+    "run": {"simulate_dut": "run", "start_hardware": "run", "run_complete": "evaluate", "safe_hold": "safe_hold"},
+    "evaluate": {"read_reference": "evaluate", "passed": "report", "failed": "triage", "safe_hold": "safe_hold"},
+    "triage": {"classify": "triage", "retry": "retry", "request_approval": "await_approval", "triage_complete": "report", "safe_hold": "safe_hold"},
+    "await_approval": {"approved": "retry", "rejected": "report", "safe_hold": "safe_hold"},
+    "retry": {"rerun": "setup", "retries_exhausted": "report", "safe_hold": "safe_hold"},
+    "report": {"draft_report": "report", "report_complete": "done", "safe_hold": "safe_hold"},
+    "safe_hold": {"report_incident": "report"},
+    "done": {}
+  }
+}
