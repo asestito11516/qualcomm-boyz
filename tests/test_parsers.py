@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from log_capture.parsers import (
+from teststation.capture.parsers import (
     ContractMessageParser,
     FormatParser,
     ParsedLine,
@@ -24,7 +24,7 @@ def message(step="classify", source="monitor", target="triage", **payload):
     })
 
 
-class TestSafetyLog:  # station_safety/logging_config.py
+class TestSafetyLog:  # teststation/safety/logging_config.py
     def test_rejection(self):
         assert SafetyLogParser().parse(
             "2026-10-13 14:02:11,123 | WARNING | REJECTED station=station-1 "
@@ -47,7 +47,7 @@ class TestSafetyLog:  # station_safety/logging_config.py
             SafetyLogParser().parse(line)
 
 
-class TestContractMessage:  # uno-q/message.schema.json
+class TestContractMessage:  # teststation/cluster/message.schema.json
     def test_reference_measurement(self):
         line = message(reference={"voltage_v": 3.3, "min_v": 3.0, "max_v": 3.6})
         assert ContractMessageParser().parse(line) == ParsedLine(

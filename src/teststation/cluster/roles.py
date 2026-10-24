@@ -1,6 +1,12 @@
 """Role boundaries. Replace simulation adapters when physical boards are available."""
 import math
 
+from ..safety import SafeCommandExecutor, SafetyValidator, load_limits
+from ..safety.mock_hardware import MockHardware
+
+# Executor actions that would touch DUT pins; each must also pass the station's safety limits.
+STATION_ACTIONS = ("set_output", "read_pin")
+
 
 def simulated_dut_io(payload):
     # No physical outputs are enabled by this hello-world implementation.
@@ -11,7 +17,9 @@ def simulated_reference_measurement(payload):
     return {"voltage_v": 3.3, "min_v": 3.0, "max_v": 3.6}
 
 
-def process(role, message, orchestrator):
+def process(role, message, orchestrator, station=None):
+    if station is None:
+        station = SafeCommandExecutor(SafetyValidator(load_limits()), MockHardware())
     payload = dict(message["payload"])
     trace = payload.get("trace", [])
     if not isinstance(trace, list) or any(not isinstance(item, str) for item in trace):
@@ -31,6 +39,12 @@ def process(role, message, orchestrator):
                 return simulated_dut_io(payload)
             if action == "set_simulated_voltage":
                 return {"mode": "simulation", "voltage_v": arguments["voltage_v"]}
+            if action in STATION_ACTIONS:
+                result = station.execute({**arguments, "action": action})
+                if not result.accepted:
+                    raise PermissionError("station safety: " + result.reason)
+                return {"mode": "simulation", "station": station.validator.limits.station_id,
+                        "hardware_result": result.hardware_result}
             raise ValueError("no adapter installed for action: " + action)
 
         payload["execution"] = dispatch(action, arguments, execute)

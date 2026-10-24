@@ -4,10 +4,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from contract import envelope, validate
-from node import Node
-from roles import process
-from orchestrator import Orchestrator
+from teststation.cluster.contract import envelope, validate
+from teststation.cluster.node import Node
+from teststation.cluster.roles import process
+from teststation.cluster.orchestrator import Orchestrator
 
 
 class ContractAndRecoveryTests(unittest.TestCase):

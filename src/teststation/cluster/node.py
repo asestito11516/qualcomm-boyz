@@ -8,14 +8,19 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from contract import MAX_MESSAGE_BYTES, ROLES, envelope, validate
-from roles import process
-from orchestrator import ApprovalRequired, Orchestrator
+from .contract import MAX_MESSAGE_BYTES, ROLES, envelope, validate
+from .roles import process
+from .orchestrator import ApprovalRequired, Orchestrator
+from ..safety import SafeCommandExecutor, SafetyValidator, load_limits
+from ..safety.mock_hardware import MockHardware
 
 
 class Node:
-    def __init__(self, role, database, peers):
+    def __init__(self, role, database, peers, limits=None, hardware=None):
         self.role, self.peers = role, peers
+        # Physical commands pass the station's safety limits after the policy tier check.
+        # No limits means fail-closed defaults; MockHardware stands in for Bridge RPC.
+        self.station = SafeCommandExecutor(SafetyValidator(limits or load_limits()), hardware or MockHardware())
         self.lock = threading.RLock()
         self.stop = threading.Event()
         Path(database).parent.mkdir(parents=True, exist_ok=True)
@@ -62,7 +67,7 @@ class Node:
         for message_id, body in pending:
             message = json.loads(body)
             try:
-                payload = process(self.role, message, self.orchestrator)
+                payload = process(self.role, message, self.orchestrator, self.station)
                 outgoing = None
                 index = ROLES.index(self.role)
                 if index < len(ROLES) - 1:
@@ -140,16 +145,19 @@ def handler_for(node):
     return Handler
 
 
-def main():
-    parser = argparse.ArgumentParser()
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="teststation node")
     parser.add_argument("--role", choices=ROLES, required=True)
-    parser.add_argument("--config", default=str(Path(__file__).with_name("cluster.json")))
-    parser.add_argument("--data-dir", default=str(Path(__file__).with_name("data")))
-    args = parser.parse_args()
+    parser.add_argument("--config", default="config/cluster.json")
+    parser.add_argument("--data-dir", default="data/nodes")
+    parser.add_argument("--limits", help="station limits file, e.g. config/stations/station_1.json "
+                                         "(default: fail-closed, no physical commands allowed)")
+    args = parser.parse_args(argv)
     config = json.loads(Path(args.config).read_text())
     endpoint = config[args.role]
     peers = {role: f"http://{settings['host']}:{settings['port']}" for role, settings in config.items()}
-    node = Node(args.role, str(Path(args.data_dir) / (args.role + ".sqlite3")), peers)
+    node = Node(args.role, str(Path(args.data_dir) / (args.role + ".sqlite3")), peers,
+                load_limits(args.limits) if args.limits else None)
     server = ThreadingHTTPServer((endpoint.get("bind", endpoint["host"]), endpoint["port"]), handler_for(node))
     server.daemon_threads = True
     worker = threading.Thread(target=node.work, daemon=True)

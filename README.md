@@ -1,10 +1,8 @@
 # Agentic Test Stations on Arduino UNO Q
 
 Low-cost test stations for hardware engineers, built on a cluster of Arduino
-UNO Q boards. This repository currently contains the **preset format** (the
-YAML files that describe a test, and the validator that checks them), **limit
-evaluation** (comparing a run's readings with its preset to give a pass/fail
-verdict), and a small web page for browsing both.
+UNO Q boards. Everything is one Python package, `teststation`, with one
+command line, one set of dependencies and one test suite.
 
 ## Setup
 
@@ -13,258 +11,103 @@ python -m venv .venv
 .venv/Scripts/python -m pip install -e ".[dev]"   # Linux/macOS: .venv/bin/python
 ```
 
-## Using presets
+This installs the `teststation` command (`python -m teststation` works the
+same way). Run every test with `python -m pytest`.
 
-Check every file in `presets/`, or name specific files:
+## Layout
+
+```text
+src/teststation/
+├── loader.py schema.py      preset format and validator
+├── runs.py verdict.py       run files and pass/fail verdicts
+├── server.py web/           presets and runs web page
+├── cluster/                 UNO Q node roles, message contract, action tiers
+├── safety/                  per-station safety limits and safe executor
+├── capture/                 raw node output store and log normalization
+└── run_state/               allowed actions in each state of a test run
+config/
+├── cluster.json             which host and port runs each node role
+└── stations/station_N.json  safety limits for each station
+presets/                     test presets (YAML)
+runs/                        example run files (YAML)
+tests/                       tests for every part
+docs/                        detailed documentation for each part
+```
+
+Runtime state (node databases, capture stores, test scratch space) goes in
+`data/` and safety logs in `logs/`; neither is tracked by git. Commands read
+`presets/`, `runs/` and `config/` relative to the current folder, so run them
+from the repository root.
+
+## Commands
+
+| Command | What it does | Docs |
+| --- | --- | --- |
+| `teststation validate [FILES]` | Check preset files. | [presets-and-runs.md](docs/presets-and-runs.md) |
+| `teststation evaluate [FILES]` | Judge run files and store the verdict in them. | [presets-and-runs.md](docs/presets-and-runs.md#runs-and-verdicts) |
+| `teststation serve` | Web page for presets and runs at http://127.0.0.1:8000. | [presets-and-runs.md](docs/presets-and-runs.md) |
+| `teststation node --role ROLE [--limits FILE]` | Run one node of the four-role cluster. | [cluster.md](docs/cluster.md) |
+| `teststation cluster-demo` | Start four local nodes and check delivery and restart recovery. | [cluster.md](docs/cluster.md#run-and-verify) |
+| `teststation approve DB MESSAGE_ID` | Operator approval for a tier 3 action. Local shell only. | [cluster.md](docs/cluster.md#action-permissions-scrum-21) |
+| `teststation safety-demo [--limits FILE]` | Interactive station safety limits demo. | [safety.md](docs/safety.md) |
+| `teststation capture dump\|errors` | Dump a node's raw output for a run, or show its ingestion errors. | [below](#log-capture) |
+
+`teststation COMMAND --help` lists each command's options.
+
+## How the parts fit together
+
+```text
+client ──▶ Executor ──▶ Monitor ──▶ Triage ──▶ Reasoner/Reporter      (cluster/)
+              │
+              ├─ action policy tier check           (cluster/orchestrator.py)
+              └─ station safety limits              (safety/, config/stations/)
+                    └─ hardware (MockHardware until Bridge RPC exists)
+```
+
+- **Cluster** (`cluster/`): four node roles pass a versioned message along
+  a fixed path, each with its own durable SQLite inbox and outbox. Every
+  action is checked against `cluster/action_policy.json` (tier 1 automatic,
+  tier 2 bounded, tier 3 needs a human approval).
+- **Safety** (`safety/`): on the executor, pin commands (`read_pin`,
+  `set_output`) must also pass the station's limits file. Without
+  `--limits` the executor fails closed and rejects every pin command.
+- **Presets and runs** (`loader.py`, `runs.py`, `verdict.py`): describe a
+  test in YAML, then compare a run's readings with it to get a verdict.
+- **Log capture** (`capture/`): its parsers read the cluster's contract
+  messages and the safety log format.
+- **Run state** (`run_state/`): its actions are the same names as the
+  cluster's action policy.
+
+### Log capture
+
+Each node spools its raw output to disk and forwards it to one store keyed
+by run id, with clock offsets so timestamps from all nodes line up.
+Normalizing a run turns each line into a common entry (step, level,
+measurement, value, unit, time) or quarantines it with a reason.
 
 ```bash
-python -m teststation validate
-python -m teststation validate presets/gpio_loopback.yaml
+teststation capture --db data/capture.db dump --run RUN_ID --node NODE_ID
+teststation capture --db data/capture.db errors --run RUN_ID
 ```
 
-Each file prints `OK` or one line per problem, and the command exits with
-status 1 if any file is rejected:
+From Python: `teststation.capture.agent.NodeCapture` on each node,
+`teststation.capture.store.CaptureStore` for the store, and
+`teststation.capture.normalize.Normalizer` to normalize a run.
 
-```
-presets/my_test.yaml: steps[2].pin: 'led' is not declared in connections.pins
-presets/my_test.yaml: report[0]: no step measures 'led_state'
-```
+### Run state
 
-Browse the presets and runs in a browser at http://127.0.0.1:8000:
+`teststation.run_state.machine.RunStateMachine` holds one run's state
+(`idle`, `setup`, `run`, `evaluate`, `triage`, `await_approval`, `retry`,
+`report`, `safe_hold`, `done`). Agents may only take the actions that
+`run_state/states.json` allows in the current state. Anything else raises
+`IllegalTransition` and is logged.
 
-```bash
-python -m teststation serve
-```
+## Not connected yet
 
-The page has two views, switched with the buttons at the top. **Presets**
-lists every preset and shows the connections, limits and steps of
-the one you select, and links to its runs. Under "Validity checks" it lists each check the
-validator makes and whether the file passed it, failed it (with the error
-messages) or was not checked because an earlier check failed. It re-reads
-the files on each refresh. **Runs** shows each run's verdict (see
-[Runs and verdicts](#runs-and-verdicts)). Use `--host 0.0.0.0` to
-reach it from another machine, and `--presets DIR` or `--runs DIR` to point
-it elsewhere.
+These pieces are in the package, but nothing calls them yet:
 
-From Python:
-
-```python
-from teststation import load_preset, PresetError
-
-preset = load_preset("presets/gpio_loopback.yaml")   # raises PresetError
-```
-
-`check_preset(path)` returns the per-check results the web page shows: one
-entry per check with a `status` of `passed`, `failed` or `not_checked`.
-
-Run the tests with `python -m pytest`.
-
-## Writing a new preset
-
-1. Copy the starter preset closest to your test into a new file in
-   `presets/`. The file name must be the preset's `id` plus `.yaml`.
-2. Under `connections`, give a name to each pin or I2C device the test
-   touches. Steps refer to these names, so rewiring later means changing one
-   line.
-3. Under `limits`, list exactly the pins and I2C addresses the test may use.
-   The validator rejects a connection that falls outside them.
-4. Write the `steps` in the order they should run. A step that takes a
-   reading names it with `measure` and says what a pass looks like with
-   `expect`, or with `min` and `max`.
-5. List the measurements the engineer should see under `report`.
-6. Run `python -m teststation validate` and fix what it reports.
-
-### Example
-
-```yaml
-schema_version: 1
-id: gpio_loopback
-name: GPIO loopback
-description: Drives one pin and checks that a second pin follows it.
-
-connections:
-  pins:
-    drive: D2
-    sense: D3
-
-limits:
-  allowed_pins: [D2, D3]
-  voltage: { min: 0.0, max: 3.3 }
-  max_reruns: 2
-
-steps:
-  - id: drive_high
-    action: gpio_write
-    pin: drive
-    value: high
-  - id: read_high
-    action: gpio_read
-    pin: sense
-    measure: sense_when_high
-    expect: high
-
-report: [sense_when_high]
-```
-
-### Top-level fields
-
-| Field | Required | Meaning |
-| --- | --- | --- |
-| `schema_version` | yes | Always `1`. |
-| `id` | yes | Lowercase letters, digits and underscores. Must match the file name. |
-| `name` | yes | Name shown to the engineer. |
-| `description` | no | What the test checks. |
-| `connections` | no | Named pins and I2C devices (below). |
-| `limits` | yes | What the test is allowed to touch (below). |
-| `steps` | yes | One or more steps, run in order. |
-| `report` | yes | One or more measurement names to show in results. |
-
-### `connections`
-
-| Field | Meaning |
-| --- | --- |
-| `pins` | Map of name to board pin: `D0` to `D13` or `A0` to `A5`. Two names cannot share a pin. |
-| `i2c` | Map of name to a device with `address` (`0x08` to `0x77`) and optional `speed_hz` (`100000`, the default, or `400000`). |
-
-### `limits`
-
-| Field | Required | Meaning |
-| --- | --- | --- |
-| `allowed_pins` | no | Board pins the test may use. Every pin in `connections` must be listed. |
-| `allowed_i2c_addresses` | no | I2C addresses the test may talk to. Every device in `connections` must be listed. |
-| `voltage` | yes | `min` and `max` in volts. |
-| `max_reruns` | yes | How many times a failed test may be re-run without asking, `0` to `10`. |
-
-`voltage` and `max_reruns` are recorded for the station to enforce when it
-runs the test. No current action sets or measures a voltage, so the
-validator only checks that `min` is not above `max`.
-
-### Steps
-
-Every step has a unique `id` and an `action`. The actions are a fixed list;
-anything else is rejected.
-
-| Action | Fields | What it does |
-| --- | --- | --- |
-| `gpio_write` | `pin`, `value` (`high` or `low`) | Drives a pin. |
-| `gpio_read` | `pin`, `measure`, optional `expect` (`high` or `low`) | Reads a pin. |
-| `i2c_scan` | `device`, `measure`, optional `expect` (default `true`) | Checks whether the device answers at its address. |
-| `i2c_read` | `device`, `register` (`0x00` to `0xFF`), `measure`, optional `length`, `scale`, `unit`, `expect`, `min`, `max` | Reads 1 or 2 bytes from a register. |
-| `delay` | `ms` (`1` to `60000`) | Waits. |
-
-For `i2c_read`, the reported value is the raw reading multiplied by `scale`
-(default `1.0`), and `expect`, `min` and `max` are compared against that
-value. Use `expect` for an exact match or `min`/`max` for a range, not both.
-A step with none of them only records the reading.
-
-`measure` names must be unique within a preset.
-
-### What the validator rejects
-
-- YAML that does not parse, including a key repeated in the same mapping.
-- Missing required fields, unknown fields and unknown actions.
-- Values of the wrong type or outside the ranges above.
-- A step that uses a pin or device not declared in `connections`.
-- A connection outside `limits`.
-- Duplicate step ids or measurement names.
-- A `report` entry that no step measures.
-- An `id` that does not match the file name.
-
-Field-level problems are reported first; cross-reference problems (the last
-five items) are reported once the fields themselves are valid.
-
-## Runs and verdicts
-
-A **run file** in `runs/` records one execution of a preset: which preset,
-which station, when, and the reading each measuring step took. Evaluating a
-run compares every reading with the limits its step sets in the preset, then
-writes the verdict back into the same file, so the verdict is stored with the
-run.
-
-```bash
-python -m teststation evaluate                      # every file in runs/
-python -m teststation evaluate runs/gpio_loopback_002.yaml
-```
-
-```
-runs/gpio_loopback_002.yaml: FAILED
-  read_low (sense_when_low): expected low, got high at 2026-10-19T09:20:47.030000+00:00
-```
-
-The command exits with status 1 if any run failed or could not be evaluated.
-The web page's Runs view shows the same verdict, with a table of the
-out-of-range values (expected, actual and time) and every step's verdict.
-
-The files in `runs/` now are examples written by hand, two or three per
-starter preset, until the station runner writes real ones. They cover a
-pass, a pin stuck high, a temperature out of range, the wrong device ID and a
-missing reading.
-
-From Python:
-
-```python
-from teststation import load_run, judge_run, record_verdict, RunError
-
-verdict = record_verdict("runs/gpio_loopback_002.yaml")   # raises RunError
-verdict["result"]                                         # "passed" or "failed"
-```
-
-`evaluate(preset, readings)` in `verdict.py` does the comparison on its own,
-without touching files, for the station runner to call.
-
-### Run file
-
-```yaml
-preset: gpio_loopback
-station: uno-q-02
-started_at: 2026-10-19T09:20:47Z
-readings:
-  - step: read_high
-    value: high
-    time: 2026-10-19T09:20:47.015Z
-  - step: read_low
-    value: high
-    time: 2026-10-19T09:20:47.030Z
-```
-
-| Field | Required | Meaning |
-| --- | --- | --- |
-| `preset` | yes | Id of the preset that was run. It must exist in `presets/` and be valid. |
-| `station` | no | Which station ran it. |
-| `started_at` | no | When the run started. |
-| `readings` | yes | One entry per reading taken, in any order. |
-| `verdict` | no | Written by `teststation evaluate`; leave it out. |
-
-Each reading has the `step` id that took it, the `value`, and the `time` it
-was taken. Times must include a timezone, e.g. a trailing `Z` for UTC. The
-value is what the hardware gave:
-
-| Action | `value` |
-| --- | --- |
-| `gpio_read` | `high` or `low` |
-| `i2c_scan` | `true` if the device answered, `false` if not |
-| `i2c_read` | The raw whole number read (0 to 255 for 1 byte, 0 to 65535 for 2). It is multiplied by the step's `scale` before comparing. |
-
-A run file is rejected, rather than given a verdict, if a reading names a step
-the preset does not have, a step that takes no reading (`gpio_write`,
-`delay`), or a step that already has a reading in the run.
-
-### The verdict
-
-Every step of the preset gets one status:
-
-| Status | Meaning |
-| --- | --- |
-| `passed` | The reading met the step's `expect`, or lay within `min` and `max` (both inclusive). |
-| `failed` | It did not, or it is not a value the step could produce. |
-| `missing` | The step should have taken a reading, but the run has none. |
-| `recorded` | A reading was taken, but the step sets no limit. |
-| `no_reading` | The step takes no reading (`gpio_write`, `delay`). |
-
-The run passes only if no step is `failed` or `missing`. Each step's entry
-also holds `expected`, `actual` and `time`, plus a `note` such as `above the
-maximum of 35 degC`.
-
-Running `evaluate` again replaces the stored verdict. If a preset is edited
-after its runs were evaluated, the web page marks each stored verdict that
-would now come out differently, so you know to run `evaluate` again.
+- Nodes do not write their output to the capture store.
+- Nodes do not track a `RunStateMachine` per `run_id`.
+- No code turns a preset into executor commands, or the cluster's results
+  into a run file. Presets name pins `D2`, `A0`, while station limits use
+  numbers like `2`, so a mapping is needed when that is built.

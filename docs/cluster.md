@@ -1,6 +1,7 @@
-# [1.2] UNO Q node roles and inter-node contract
+# UNO Q node roles and inter-node contract (SCRUM-16/17, SCRUM-21)
 
-Python 3.10+ standard library only. Run on each UNO Q's Linux side.
+Code: `src/teststation/cluster/`. Python 3.10+; the node itself uses only the
+standard library plus `teststation.safety`. Run on each UNO Q's Linux side.
 This implementation establishes the message pipeline using simulated I/O.
 It does not drive physical hardware or call an LLM yet.
 
@@ -28,7 +29,7 @@ integration remain future work. No model can enable physical outputs here.
 
 ## Message contract v1
 
-`message.schema.json` is the JSON Schema; `contract.py` validates incoming
+`cluster/message.schema.json` is the JSON Schema; `cluster/contract.py` validates incoming
 messages without third-party packages. Enable format checking if using a
 general JSON Schema validator. Each HTTP body is at most 65,536 bytes.
 
@@ -87,11 +88,11 @@ guarantee. State has no automatic retention cleanup in this prototype.
 
 ## Run and verify
 
-From this directory:
+From the repository root:
 
 ```powershell
-python demo.py
-python -m unittest -v
+teststation cluster-demo
+python -m pytest tests/test_cluster_nodes.py tests/test_cluster_permissions.py tests/test_cluster_safety.py
 ```
 
 The demo uses temporary databases and available localhost ports. It verifies
@@ -103,14 +104,14 @@ contract rejection, role ownership, and classifier behavior.
 For persistent manual operation, open four terminals:
 
 ```powershell
-python node.py --role executor
-python node.py --role monitor
-python node.py --role triage
-python node.py --role reasoner_reporter
+teststation node --role executor --limits config/stations/station_1.json
+teststation node --role monitor
+teststation node --role triage
+teststation node --role reasoner_reporter
 ```
 
-Each node defaults to its own database under `data/`. For four boards, change
-`cluster.json` hosts to their reachable addresses and use `bind: "0.0.0.0"`
+Each node defaults to its own database under `data/nodes/` and reads
+`config/cluster.json`. For four boards, change `config/cluster.json` hosts to their reachable addresses and use `bind: "0.0.0.0"`
 on the corresponding entries. Copy the same config to all boards and start
 only the assigned role on each. Use a trusted isolated network: this prototype
 HTTP transport has no authentication or TLS. Physical four-board validation
@@ -119,13 +120,13 @@ is still required; local processes prove the software message/recovery path.
 Submit a run using the executor endpoint:
 
 ```powershell
-python -c "from contract import envelope; from demo import request; print(request('http://127.0.0.1:8711/messages', envelope('manual-1', 'executor', {'trace': []})))"
+python -c "from teststation.cluster.contract import envelope; from teststation.cluster.demo import request; print(request('http://127.0.0.1:8711/messages', envelope('manual-1', 'executor', {'trace': []})))"
 Invoke-RestMethod http://127.0.0.1:8714/results
 ```
 
 ## Action permissions (SCRUM-21)
 
-`action_policy.json` is the trusted action-to-tier mapping. `orchestrator.py`
+`cluster/action_policy.json` is the trusted action-to-tier mapping. `cluster/orchestrator.py`
 checks it before adapter dispatch; agent-supplied tiers and approval flags have
 no authority. Unknown actions fail closed. Tier 1 runs automatically. Tier 2
 runs automatically only with exactly the configured numeric arguments within
@@ -145,7 +146,7 @@ Example request payloads:
 Inspect `/results`, then on the trusted host run:
 
 ```powershell
-python approve.py data/executor.sqlite3 MESSAGE_ID
+teststation approve data/nodes/executor.sqlite3 MESSAGE_ID
 ```
 
 The command displays the persisted request and asks the operator to type
@@ -162,3 +163,23 @@ callbacks or expose the operator command as an agent tool.
 
 Tests include forged LLM approval/tier claims, blocked adapter invocation,
 unknown actions, reversible bounds/auditing, and approval replay after restart.
+
+## Station safety limits
+
+Executor actions that touch DUT pins (`read_pin`, `set_output`) pass two
+checks in order: the action policy tier above (`set_output` is tier 2,
+bounded to pins 0-13, 0-5 V and 0-0.05 A), then the station's own limits
+from `config/stations/station_N.json`, enforced by `teststation.safety`
+(see [safety.md](safety.md)). A request can pass the policy and still be
+rejected by the station, e.g. 4 V on a 3.3 V station. A station rejection
+puts the message in `error` with a `station safety:` reason, the audit log
+records `authorized` then `failed`, and the command never reaches hardware.
+
+Start the executor with `--limits FILE`. Without it the executor uses the
+fail-closed defaults and rejects every pin command. Hardware is
+`MockHardware` until a Bridge RPC adapter replaces it.
+
+```json
+{"action": "set_output", "arguments": {"pin": 3, "voltage_v": 3.0, "current_a": 0.01}}
+{"action": "read_pin", "arguments": {"pin": 3}}
+```

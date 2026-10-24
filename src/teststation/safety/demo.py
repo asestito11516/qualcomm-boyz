@@ -1,8 +1,11 @@
-from station_safety.executor import SafeCommandExecutor
-from station_safety.limits import load_limits
-from station_safety.logging_config import configure_logging
-from station_safety.mock_hardware import MockHardware
-from station_safety.validator import SafetyValidator
+"""Interactive menu for trying station safety limits against mock hardware."""
+import argparse
+
+from .executor import SafeCommandExecutor
+from .limits import load_limits
+from .logging_config import configure_logging
+from .mock_hardware import MockHardware
+from .validator import SafetyValidator
 
 
 def print_limits(limits, hardware):
@@ -115,11 +118,15 @@ def demonstrate_conservative_defaults():
     print()
 
 
-def main():
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="teststation safety-demo", description=__doc__)
+    parser.add_argument("--limits", default="config/stations/station_1.json")
+    args = parser.parse_args(argv)
+
     configure_logging()
 
     limits = load_limits(
-        "config/station_1.json"
+        args.limits
     )
 
     validator = SafetyValidator(limits)

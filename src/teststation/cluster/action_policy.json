@@ -4,6 +4,8 @@
   "classify": {"tier": 1},
   "draft_report": {"tier": 1},
   "set_simulated_voltage": {"tier": 2, "bounds": {"voltage_v": [0, 5]}},
+  "read_pin": {"tier": 1},
+  "set_output": {"tier": 2, "bounds": {"pin": [0, 13], "voltage_v": [0, 5], "current_a": [0, 0.05]}},
   "start_hardware": {"tier": 3},
   "delete_data": {"tier": 3}
 }

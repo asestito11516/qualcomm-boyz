@@ -1,6 +1,6 @@
 """
-  python -m log_capture dump   --run RUN_ID --node NODE_ID [--db PATH]
-  python -m log_capture errors --run RUN_ID [--db PATH]
+  teststation capture dump   --run RUN_ID --node NODE_ID [--db PATH]
+  teststation capture errors --run RUN_ID [--db PATH]
 """
 
 import argparse
@@ -11,7 +11,7 @@ from .store import CaptureStore
 
 
 def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(prog="log_capture")
+    parser = argparse.ArgumentParser(prog="teststation capture")
     parser.add_argument("--db", default="data/capture.db")
     sub = parser.add_subparsers(dest="cmd", required=True)
 

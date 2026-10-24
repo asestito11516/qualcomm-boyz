@@ -3,14 +3,14 @@ import logging
 
 import pytest
 
-from station_safety.executor import SafeCommandExecutor
-from station_safety.limits import (
+from teststation.safety.executor import SafeCommandExecutor
+from teststation.safety.limits import (
     LimitsConfigError,
     StationLimits,
     load_limits,
 )
-from station_safety.mock_hardware import MockHardware
-from station_safety.validator import SafetyValidator
+from teststation.safety.mock_hardware import MockHardware
+from teststation.safety.validator import SafetyValidator
 
 
 @pytest.fixture
@@ -283,7 +283,7 @@ def test_rejected_command_is_logged(executor, hardware, caplog):
 
     with caplog.at_level(
         logging.WARNING,
-        logger="station_safety",
+        logger="teststation.safety",
     ):
         result = executor.execute(command)
 

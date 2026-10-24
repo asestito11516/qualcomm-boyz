@@ -2,8 +2,8 @@ import itertools
 
 import pytest
 
-from log_capture.normalize import Entry, Normalizer
-from log_capture.store import CaptureStore
+from teststation.capture.normalize import Entry, Normalizer
+from teststation.capture.store import CaptureStore
 
 
 TS_NS = 1_791_900_131_123_000_000  # 2026-10-13T14:02:11.123Z
@@ -115,7 +115,7 @@ def test_error_rate_per_run(store, normalizer):
 
 
 def test_cli_shows_error_rate(store, capsys):
-    from log_capture.__main__ import main
+    from teststation.capture.__main__ import main
 
     capture(store, "run-1", "station-4", SAFETY_LOG + b"bad\n")
     main(["--db", str(store.db_path), "errors", "--run", "run-1"])

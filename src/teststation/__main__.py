@@ -1,15 +1,21 @@
-"""Command line: validate presets, evaluate runs, or serve the web page.
+"""Command line for the whole project.
 
 Python runs this file when the package is started with "python -m
-teststation". It only reads the command and hands off to loader.py,
-runs.py or server.py; it holds no logic of its own.
+teststation". It only reads the command and hands off to the module that
+does the work; it holds no logic of its own.
 
     python -m teststation validate [FILES OR FOLDERS...]
     python -m teststation evaluate [FILES OR FOLDERS...] [--presets DIR]
     python -m teststation serve [--presets DIR] [--runs DIR] [--host HOST] [--port PORT]
+    python -m teststation node --role ROLE [--config FILE] [--data-dir DIR] [--limits FILE]
+    python -m teststation cluster-demo
+    python -m teststation approve DATABASE MESSAGE_ID
+    python -m teststation safety-demo [--limits FILE]
+    python -m teststation capture {dump,errors} ...
 """
 
 import argparse
+import importlib
 import sys
 from pathlib import Path
 
@@ -133,6 +139,31 @@ def _serve(args):
     return 0
 
 
+# Commands that belong to another part of the project, and the module whose
+# main() runs each one. Everything after the command word is passed on, so
+# "teststation node --help" shows the node's own options.
+DELEGATED = {
+    "node": ("cluster.node", "run one UNO Q node role"),
+    "cluster-demo": ("cluster.demo", "launch four local nodes and check delivery and restarts"),
+    "approve": ("cluster.approve", "operator approval of a tier 3 action (local shell only)"),
+    "safety-demo": ("safety.demo", "interactive station safety limits demo"),
+    "capture": ("capture.__main__", "dump raw node output or show ingestion errors"),
+}
+
+
+#####################################################
+# Runs a command that lives in another module.
+#
+# In:  name - the command word, a key of DELEGATED
+#      rest - the arguments after it, given to the module's main()
+# Out: the exit code, 0 unless the module's main() returns one
+#
+#####################################################
+def _delegate(name, rest):
+    module = importlib.import_module(f".{DELEGATED[name][0]}", __package__)
+    return module.main(rest) or 0
+
+
 #####################################################
 # Reads the command line and runs the chosen command.
 #
@@ -169,6 +200,16 @@ def main(argv=None):
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8000)
     serve.set_defaults(func=_serve)
+
+    # Listed here only so "teststation --help" shows them; main() hands
+    # them to their module before this parser sees their arguments.
+    for name, (_, help_text) in DELEGATED.items():
+        sub.add_parser(name, help=help_text)
+
+    if argv is None:
+        argv = sys.argv[1:]
+    if argv and argv[0] in DELEGATED:
+        return _delegate(argv[0], argv[1:])
 
     args = parser.parse_args(argv)
     return args.func(args)

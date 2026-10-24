@@ -5,7 +5,7 @@ from typing import Any
 from .validator import SafetyValidator, SafetyViolation
 
 
-logger = logging.getLogger("station_safety")
+logger = logging.getLogger("teststation.safety")
 
 
 @dataclass(frozen=True)

@@ -12,7 +12,7 @@ def configure_logging(
         exist_ok=True,
     )
 
-    logger = logging.getLogger("station_safety")
+    logger = logging.getLogger("teststation.safety")
     logger.setLevel(logging.INFO)
 
     if logger.handlers:

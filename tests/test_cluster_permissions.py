@@ -3,9 +3,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock
 
-from contract import envelope
-from node import Node
-from orchestrator import ApprovalRequired
+from teststation.cluster.contract import envelope
+from teststation.cluster.node import Node
+from teststation.cluster.orchestrator import ApprovalRequired
 
 
 class PermissionTests(unittest.TestCase):

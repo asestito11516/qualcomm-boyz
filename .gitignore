@@ -18,4 +18,11 @@ __pycache__/
 # virtual environment, so it would not work for anyone else.
 .claude/
 
-uno-q/data/
+# Runtime state: node databases, capture stores, test scratch space and
+# safety logs. Created when the nodes, demos or tests run.
+data/
+logs/
+*.sqlite3*
+
+# macOS folder metadata.
+.DS_Store

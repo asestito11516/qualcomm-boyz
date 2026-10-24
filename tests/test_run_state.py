@@ -3,7 +3,7 @@ import logging
 
 import pytest
 
-from run_state.machine import CONFIG, IllegalTransition, RunStateMachine
+from teststation.run_state.machine import CONFIG, IllegalTransition, RunStateMachine
 
 
 STATES = {
@@ -56,7 +56,7 @@ def test_legal_transition(state, action, target):
 def test_illegal_transition_rejected_and_logged(state, action, caplog):
     m = machine_in(state)
     assert action not in m.allowed()
-    with caplog.at_level(logging.WARNING, logger="run_state.machine"):
+    with caplog.at_level(logging.WARNING, logger="teststation.run_state.machine"):
         with pytest.raises(IllegalTransition):
             m.apply(action)
     assert m.state == state

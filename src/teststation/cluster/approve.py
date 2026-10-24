@@ -17,9 +17,13 @@ def approve(database, message_id):
         db.execute("UPDATE inbox SET state='pending',error=NULL WHERE id=?", (message_id,))
 
 
-if __name__ == '__main__':
-    parser = argparse.ArgumentParser(description=__doc__)
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog='teststation approve', description=__doc__)
     parser.add_argument('database')
     parser.add_argument('message_id')
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     approve(args.database, args.message_id)
+
+
+if __name__ == '__main__':
+    main()

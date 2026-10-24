@@ -1,4 +1,5 @@
 """Launch four isolated nodes and verify end-to-end delivery and restarts."""
+import argparse
 import json
 import socket
 import subprocess
@@ -8,9 +9,8 @@ import time
 import urllib.request
 from pathlib import Path
 
-from contract import ROLES, envelope
+from .contract import ROLES, envelope
 
-ROOT = Path(__file__).resolve().parent
 
 
 def request(url, message=None):
@@ -35,7 +35,7 @@ def wait_for(callback, timeout=15):
 
 def run_demo():
     processes = {}
-    scratch = ROOT / "data"
+    scratch = Path("data")
     scratch.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="demo-", dir=scratch) as directory:
         # Reserve distinct ports together, then release them for child servers.
@@ -54,7 +54,7 @@ def run_demo():
 
         def start(role):
             processes[role] = subprocess.Popen(
-                [sys.executable, str(ROOT / "node.py"), "--role", role,
+                [sys.executable, "-m", "teststation.cluster.node", "--role", role,
                  "--config", str(config_path), "--data-dir", directory],
                 stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
             def ready():
@@ -106,5 +106,10 @@ def run_demo():
                 stop(role)
 
 
-if __name__ == "__main__":
+def main(argv=None):
+    argparse.ArgumentParser(prog="teststation cluster-demo", description=__doc__).parse_args(argv)
     run_demo()
+
+
+if __name__ == "__main__":
+    main()

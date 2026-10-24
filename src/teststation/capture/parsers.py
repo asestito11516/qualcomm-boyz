@@ -69,7 +69,7 @@ def parse_timestamp(raw) -> int:
 
 class SafetyLogParser:
     """
-    Station safety log (station_safety/logging_config.py):
+    Station safety log (teststation/safety/logging_config.py):
     '2026-10-13 14:02:11,123 | WARNING | REJECTED station=station-1 reason=...'
     """
 
@@ -84,7 +84,7 @@ class SafetyLogParser:
 
 class ContractMessageParser:
     """
-    UNO Q inter-node message v1 (uno-q/message.schema.json), one JSON object per line.
+    UNO Q inter-node message v1 (teststation/cluster/message.schema.json), one JSON object per line.
     The monitor's reference voltage becomes the measurement; a triage
     classification other than 'pass' is logged as ERROR.
     """

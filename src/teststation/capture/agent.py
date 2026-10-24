@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Callable, Protocol
 
 
-logger = logging.getLogger("log_capture")
+logger = logging.getLogger("teststation.capture")
 
 
 class StoreClient(Protocol):
