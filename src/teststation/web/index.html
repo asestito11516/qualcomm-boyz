@@ -1,0 +1,823 @@
+<!doctype html>
+<!--
+  The presets and runs page: the whole front end in one file.
+
+  It has two views, switched with the buttons in the header:
+    Presets  every preset file and whether it passes the validity checks
+    Runs     every run file and its pass/fail verdict
+
+  It has three parts, in this order:
+    1. <style>   how the page looks
+    2. <body>    the fixed skeleton: a header, a list and a detail panel
+    3. <script>  fetches the data from the server and fills the skeleton
+
+  The page holds no data of its own. Everything it shows comes from
+  /api/presets and /api/runs, which server.py builds from the files in
+  presets/ and runs/. It decides nothing itself: the validity checks come
+  from loader.py and the verdicts from verdict.py.
+  There are no libraries and no build step.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- Makes the page use the real screen width on phones. -->
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Test station</title>
+<style>
+  /* Colours are defined once as variables and used by name below, so the
+     dark theme only has to redefine this one block. */
+  :root {
+    --bg: #f6f7f9; --panel: #ffffff; --text: #1c2330; --muted: #5f6b7c;
+    --line: #dfe3ea; --accent: #2457d6; --accent-bg: #e9effd;
+    --bad: #b3261e; --bad-bg: #fdecea; --ok: #1a7f4b; --ok-bg: #e6f4ec;
+  }
+  /* Applied when the operating system is set to dark mode. */
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #12151b; --panel: #1b2029; --text: #e6e9ef; --muted: #9aa5b5;
+      --line: #2c333f; --accent: #8fb0ff; --accent-bg: #222c44;
+      --bad: #ff8a80; --bad-bg: #3a1f1d; --ok: #6fd39b; --ok-bg: #173126;
+    }
+  }
+
+  /* Make width and height include padding and borders, which keeps sizes
+     predictable. */
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+
+  /* Page title and the "2 ready to use" line. */
+  header { padding: 20px 24px 12px; }
+  header h1 { margin: 0; font-size: 20px; }
+  header p { margin: 2px 0 0; color: var(--muted); }
+  .title-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; }
+
+  /* The Presets / Runs switch. The chosen one has aria-pressed="true". */
+  .views { display: flex; gap: 4px; }
+  .views button {
+    padding: 5px 14px; border: 1px solid var(--line); border-radius: 999px;
+    background: var(--panel); color: inherit; font: inherit; cursor: pointer;
+  }
+  .views button[aria-pressed="true"] {
+    background: var(--accent-bg); border-color: var(--accent); color: var(--accent); font-weight: 600;
+  }
+  .views button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  /* Two columns: a fixed-width list and a detail panel taking the rest. */
+  main {
+    display: grid; grid-template-columns: 280px 1fr; gap: 16px;
+    padding: 0 24px 24px; align-items: start;
+  }
+  /* On a narrow screen, stack the two panels instead. */
+  @media (max-width: 760px) { main { grid-template-columns: 1fr; padding: 0 16px 16px; } }
+
+  /* The white card look shared by both panels. */
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+
+  /* The list of presets. Each entry is a real <button>, so it can be
+     reached and pressed from the keyboard. */
+  #list { list-style: none; margin: 0; padding: 6px; }
+  #list button {
+    display: block; width: 100%; text-align: left; padding: 10px 12px;
+    border: 0; border-radius: 7px; background: none; color: inherit;
+    font: inherit; cursor: pointer;
+  }
+  #list button:hover { background: var(--bg); }
+  /* The entry currently shown in the detail panel. */
+  #list button[aria-current="true"] { background: var(--accent-bg); }
+  /* Outline shown when moving through the list with the Tab key. */
+  #list button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .item-name { font-weight: 600; }
+  .item-sub { color: var(--muted); font-size: 13px; }
+  /* The red "invalid" pill on a rejected file. */
+  .badge {
+    float: right; font-size: 12px; padding: 1px 7px; border-radius: 999px;
+    background: var(--bad-bg); color: var(--bad);
+  }
+  /* The green "passed" pill on a run that passed. */
+  .badge.ok { background: var(--ok-bg); color: var(--ok); }
+
+  /* The detail panel. overflow-x lets a wide table scroll inside the panel
+     rather than stretching the page. */
+  #detail { padding: 20px 22px; min-height: 200px; overflow-x: auto; }
+  #detail h2 { margin: 0; font-size: 19px; }
+  /* Small uppercase section headings: CONNECTIONS, LIMITS, STEPS... */
+  #detail h3 {
+    margin: 22px 0 8px; font-size: 12px; letter-spacing: .06em;
+    text-transform: uppercase; color: var(--muted);
+  }
+  .file { color: var(--muted); font-size: 13px; }
+  .desc { margin: 10px 0 0; max-width: 70ch; }
+
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; padding: 6px 12px 6px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-size: 13px; color: var(--muted); font-weight: 500; }
+  /* Fixed-width text for names that appear in the YAML file. */
+  code, .mono { font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
+
+  /* The limits, laid out as label / value pairs. */
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0; }
+  dt { color: var(--muted); }
+  dd { margin: 0; }
+
+  /* Reported measurements, shown as pills. */
+  .chips span {
+    display: inline-block; margin: 0 6px 6px 0; padding: 2px 9px;
+    border: 1px solid var(--line); border-radius: 999px;
+  }
+
+  /* The validity checks: one row per check, with a mark in the first
+     column and the description, status and any problems in the second.
+     The status is written out in words as well as shown by the mark's
+     colour, so it does not depend on telling red from green. */
+  .tally { margin: 0 0 8px; }
+  .checks { list-style: none; margin: 0; padding: 0; }
+  .checks > li {
+    display: grid; grid-template-columns: 24px 1fr;
+    padding: 6px 0; border-bottom: 1px solid var(--line);
+  }
+  .checks .mark { font-weight: 700; }
+  .checks .passed .mark { color: var(--ok); }
+  .checks .failed .mark { color: var(--bad); }
+  .checks .not_checked { color: var(--muted); }
+  .checks .status { margin-left: 8px; font-size: 13px; color: var(--muted); }
+  .checks .failed .status { color: var(--bad); font-weight: 600; }
+  /* The error messages under a failed check, or for a broken run file. */
+  .problems {
+    list-style: none; margin: 6px 0 2px; padding: 8px 12px;
+    border-radius: 8px; background: var(--bad-bg); color: var(--bad);
+  }
+  .problems li { margin: 2px 0; overflow-wrap: anywhere; }
+  .note { margin: 8px 0 0; font-size: 13px; color: var(--muted); }
+
+  /* The big PASSED / FAILED line at the top of a run. */
+  .verdict {
+    display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px;
+    margin: 14px 0 0; padding: 12px 16px; border-radius: 10px;
+  }
+  .verdict strong { font-size: 18px; letter-spacing: .04em; }
+  .verdict.passed { background: var(--ok-bg); color: var(--ok); }
+  .verdict.failed { background: var(--bad-bg); color: var(--bad); }
+
+  /* Rows of the steps table. A failed or missing step is tinted red so the
+     values that let the run down stand out; its status word says the same
+     thing, so the colour is never the only signal. */
+  tr.failed td, tr.missing td { background: var(--bad-bg); }
+  tr.no_reading td { color: var(--muted); }
+  .status-word { font-weight: 600; }
+  tr.passed .status-word { color: var(--ok); }
+  tr.failed .status-word, tr.missing .status-word { color: var(--bad); }
+  /* The reason under an actual value, e.g. "above the maximum of 35 degC". */
+  .why { display: block; font-size: 13px; color: var(--bad); }
+  a { color: var(--accent); }
+  .runs-of { list-style: none; margin: 0; padding: 0; }
+  .runs-of li { margin: 4px 0; }
+  .empty { color: var(--muted); }
+</style>
+</head>
+<body>
+<!-- The skeleton. The three elements with an id are empty here and are
+     filled in by the script below. -->
+<header>
+  <div class="title-row">
+    <h1>Test station</h1>
+    <div class="views" role="group" aria-label="View">
+      <button type="button" data-view="presets" aria-pressed="true">Presets</button>
+      <button type="button" data-view="runs" aria-pressed="false">Runs</button>
+    </div>
+  </div>
+  <p id="summary">Loading…</p>
+</header>
+<main>
+  <nav class="panel" id="list-panel" aria-label="Presets"><ul id="list"></ul></nav>
+  <!-- aria-live makes screen readers announce the panel when it changes. -->
+  <section class="panel" id="detail" aria-live="polite"></section>
+</main>
+<script>
+// The parts of the page the script fills in.
+const listEl = document.getElementById("list");
+const listPanelEl = document.getElementById("list-panel");
+const detailEl = document.getElementById("detail");
+const summaryEl = document.getElementById("summary");
+const viewButtons = document.querySelectorAll(".views button");
+
+// Everything the server sent: one entry per file in presets/, each shaped
+// { file, valid, errors, checks, preset }. Filled in by load().
+let entries = [];
+
+// One entry per file in runs/, each shaped
+// { file, valid, errors, run, preset_name, verdict, stored, stale }.
+// Filled in by load().
+let runs = [];
+
+// Which view is showing: "presets" or "runs".
+let view = "presets";
+
+// #####################################################
+// Creates an element with optional text and CSS class.
+// All preset content goes through textContent, never innerHTML.
+// textContent treats what it is given as plain text, so a preset whose
+// name contained HTML or a <script> tag would be shown as text, not run.
+//
+// In:  tag       - the kind of element, e.g. "td" or "h2"
+//      text      - text to put inside it (optional)
+//      className - CSS class to give it (optional)
+// Out: the new element, not yet attached to the page
+//
+// #####################################################
+function el(tag, text, className) {
+  const node = document.createElement(tag);
+  if (text !== undefined && text !== null) node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
+
+// #####################################################
+// Writes a number the way I2C addresses and registers are usually
+// written.
+//
+// In:  n - a whole number, e.g. 72
+// Out: its two-digit hexadecimal form as text, e.g. "0x48"
+//
+// #####################################################
+const hex = n => "0x" + n.toString(16).toUpperCase().padStart(2, "0");
+
+// #####################################################
+// Turns one step into plain English.
+// There is one case per action in schema.py; a new action needs one
+// here.
+//
+// In:  step   - one entry from preset.steps
+//      preset - the preset it belongs to, used to look up what each
+//               connection name is wired to
+// Out: a pair [what the step does, what makes it pass]; the second is
+//      empty for steps that check nothing
+//
+// #####################################################
+function describeStep(step, preset) {
+  // Steps hold connection names; look up what each name is wired to so the
+  // page can show both, e.g. "drive (D2)".
+  const pin = name => `${name} (${preset.connections.pins[name]})`;
+  const dev = name => `${name} (${hex(preset.connections.i2c[name].address)})`;
+  switch (step.action) {
+    case "gpio_write": return [`Set ${pin(step.pin)} ${step.value}`, ""];
+    case "gpio_read": return [`Read ${pin(step.pin)}`, step.expect ? `is ${step.expect}` : ""];
+    case "delay": return [`Wait ${step.ms} ms`, ""];
+    case "i2c_scan": return [`Look for ${dev(step.device)}`, step.expect ? "responds" : "does not respond"];
+    case "i2c_read": {
+      const unit = step.unit ? " " + step.unit : "";
+      // A read passes on an exact value, a range, one bound, or nothing.
+      // Fields the preset left out arrive from the server as null.
+      let check = "";
+      if (step.expect !== null) check = `equals ${step.expect}${unit}`;
+      else if (step.min !== null && step.max !== null) check = `${step.min} to ${step.max}${unit}`;
+      else if (step.min !== null) check = `at least ${step.min}${unit}`;
+      else if (step.max !== null) check = `at most ${step.max}${unit}`;
+      const bytes = step.length === 1 ? "1 byte" : `${step.length} bytes`;
+      return [`Read ${bytes} from register ${hex(step.register)} of ${dev(step.device)}`, check];
+    }
+    // An action this page does not know yet: show its name rather than break.
+    default: return [step.action, ""];
+  }
+}
+
+// #####################################################
+// Builds a table.
+//
+// In:  headers - list of column headings
+//      rows    - list of rows, each a list of cells; a cell may be
+//                plain text or an element that is already built
+// Out: the <table> element
+//
+// #####################################################
+function table(headers, rows) {
+  const t = el("table");
+  const head = t.createTHead().insertRow();
+  headers.forEach(h => head.appendChild(el("th", h)));
+  const body = t.createTBody();
+  rows.forEach(cells => {
+    const tr = body.insertRow();
+    cells.forEach(c => tr.appendChild(c instanceof Node ? c : el("td", c)));
+  });
+  return t;
+}
+
+// #####################################################
+// Builds a table cell whose text is in fixed-width type, used for
+// names that appear in the YAML file.
+//
+// In:  text - the text to show
+// Out: the <td> element
+//
+// #####################################################
+function mono(text) {
+  const td = el("td");
+  td.appendChild(el("code", text));
+  return td;
+}
+
+// #####################################################
+// Draws the "Validity checks" section: a tally, then one row per check
+// showing whether it passed, failed or was not checked, with the error
+// messages under each failed check.
+//
+// The page does no checking of its own. The statuses come from the
+// server, which gets them from check_preset in loader.py.
+//
+// In:  checks - the entry's "checks" list; each item has label,
+//               status ("passed", "failed" or "not_checked") and
+//               problems (a list of messages)
+// Out: nothing; the section is added to the end of the detail panel
+//
+// #####################################################
+function renderChecks(checks) {
+  const MARK = { passed: "✓", failed: "✗", not_checked: "–" };
+  const WORD = { passed: "Passed", failed: "Failed", not_checked: "Not checked" };
+  const count = status => checks.filter(c => c.status === status).length;
+
+  detailEl.appendChild(el("h3", "Validity checks"));
+
+  // The tally, e.g. "8 passed, 2 failed, 1 not checked".
+  const failed = count("failed"), skipped = count("not_checked");
+  let tally = `${count("passed")} of ${checks.length} passed`;
+  if (failed) tally += `, ${failed} failed`;
+  if (skipped) tally += `, ${skipped} not checked`;
+  detailEl.appendChild(el("p", tally, "tally"));
+
+  const ul = el("ul", null, "checks");
+  for (const check of checks) {
+    const li = el("li", null, check.status);
+    // The mark repeats what the status word says, so hide it from screen
+    // readers rather than have them read out a tick or a cross.
+    const mark = el("span", MARK[check.status], "mark");
+    mark.setAttribute("aria-hidden", "true");
+    li.appendChild(mark);
+
+    const body = el("div");
+    body.appendChild(el("span", check.label));
+    body.appendChild(el("span", WORD[check.status], "status"));
+    if (check.problems.length) {
+      const problems = el("ul", null, "problems");
+      check.problems.forEach(p => problems.appendChild(el("li", p, "mono")));
+      body.appendChild(problems);
+    }
+    li.appendChild(body);
+    ul.appendChild(li);
+  }
+  detailEl.appendChild(ul);
+
+  if (skipped)
+    detailEl.appendChild(el("p", "A check is not run when it depends on an earlier check that failed. Fix the failed checks and refresh to see the rest.", "note"));
+}
+
+// #####################################################
+// Fills the right-hand panel for one entry. There are three cases:
+// nothing to show, an invalid file, or a valid preset.
+//
+// In:  entry - one item from entries, or undefined if there are none
+// Out: nothing; the detail panel is redrawn
+//
+// #####################################################
+function renderDetail(entry) {
+  // Empty the panel before drawing the new contents.
+  detailEl.replaceChildren();
+
+  // Case 1: the presets folder is empty.
+  if (!entry) {
+    detailEl.appendChild(el("p", "No presets found. Add a .yaml file to the presets folder.", "empty"));
+    return;
+  }
+
+  // Case 2: the validator rejected the file. There is no preset to draw,
+  // so show the checks; each failed one lists its problems, which are the
+  // same messages the command line prints.
+  if (!entry.valid) {
+    detailEl.appendChild(el("h2", entry.file));
+    detailEl.appendChild(el("p", "This file is not a valid preset, so it cannot be selected for a test.", "desc"));
+    renderChecks(entry.checks);
+    return;
+  }
+
+  // Case 3: a valid preset. Draw each section of the file in turn.
+  const p = entry.preset;
+  detailEl.appendChild(el("h2", p.name));
+  detailEl.appendChild(el("div", entry.file, "file"));
+  if (p.description) detailEl.appendChild(el("p", p.description, "desc"));
+
+  // Connections: pins and I2C devices in one table.
+  detailEl.appendChild(el("h3", "Connections"));
+  const rows = [];
+  for (const [name, pin] of Object.entries(p.connections.pins)) rows.push([mono(name), "Pin", pin]);
+  for (const [name, d] of Object.entries(p.connections.i2c))
+    rows.push([mono(name), "I2C device", `address ${hex(d.address)}, ${d.speed_hz / 1000} kHz`]);
+  detailEl.appendChild(table(["Name", "Type", "Wired to"], rows));
+
+  // Limits: label / value pairs.
+  detailEl.appendChild(el("h3", "Limits"));
+  const dl = el("dl");
+  const limit = (k, v) => { dl.appendChild(el("dt", k)); dl.appendChild(el("dd", v)); };
+  limit("Allowed pins", p.limits.allowed_pins.join(", ") || "none");
+  limit("Allowed I2C addresses", p.limits.allowed_i2c_addresses.map(hex).join(", ") || "none");
+  limit("Voltage", `${p.limits.voltage.min} V to ${p.limits.voltage.max} V`);
+  limit("Automatic re-runs", `up to ${p.limits.max_reruns}`);
+  detailEl.appendChild(dl);
+
+  // Steps: one row each, numbered in the order they run.
+  detailEl.appendChild(el("h3", "Steps"));
+  detailEl.appendChild(table(
+    ["#", "Step", "What it does", "Passes when", "Measures"],
+    p.steps.map((s, i) => {
+      const [what, check] = describeStep(s, p);
+      // delay and gpio_write have no measure, so that cell is left empty.
+      return [String(i + 1), mono(s.id), what, check, s.measure ? mono(s.measure) : ""];
+    })
+  ));
+
+  detailEl.appendChild(el("h3", "Reported measurements"));
+  const chips = el("div", null, "chips");
+  p.report.forEach(name => chips.appendChild(el("span", name, "mono")));
+  detailEl.appendChild(chips);
+
+  // Runs made from this preset, each linking to its verdict.
+  const mine = runs.filter(r => r.valid && r.run.preset === p.id);
+  detailEl.appendChild(el("h3", "Runs"));
+  if (!mine.length) {
+    detailEl.appendChild(el("p", "No runs of this preset yet.", "empty"));
+  } else {
+    const ul = el("ul", null, "runs-of");
+    for (const r of mine) {
+      const li = el("li");
+      li.appendChild(runLink(r.file));
+      li.appendChild(el("span", ` · ${WORD[r.verdict.result]}`));
+      if (r.run.started_at) li.appendChild(el("span", ` · ${formatTime(r.run.started_at)}`, "item-sub"));
+      ul.appendChild(li);
+    }
+    detailEl.appendChild(ul);
+  }
+
+  // A valid preset passes every check; listing them shows what was checked.
+  renderChecks(entry.checks);
+}
+
+// The word shown for each verdict and step status. The same words the
+// Python code uses, written for people.
+const WORD = {
+  passed: "Passed", failed: "Failed", missing: "Missing",
+  recorded: "Recorded", no_reading: "No reading",
+};
+
+// #####################################################
+// Writes a time from the server in one fixed, unambiguous form.
+//
+// In:  iso - ISO 8601 text, e.g. "2026-10-19T09:14:02.016000+00:00",
+//            or nothing
+// Out: e.g. "2026-10-19 09:14:02.016 UTC", or "2026-10-19 09:14:02 UTC"
+//      on a whole second; "—" when there is no time,
+//      or the text unchanged if it is not a time the browser can read
+//
+// #####################################################
+function formatTime(iso) {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (isNaN(d)) return iso;
+  return d.toISOString().replace("T", " ").replace(".000Z", "Z").replace("Z", " UTC");
+}
+
+// #####################################################
+// Builds a link that opens a run in the Runs view.
+//
+// In:  file - the run file name, e.g. "gpio_loopback_002.yaml"
+// Out: the <a> element, showing the file name without ".yaml"
+//
+// #####################################################
+function runLink(file) {
+  const a = el("a", file.replace(/\.yaml$/, ""), "mono");
+  a.href = "#runs/" + encodeURIComponent(file);
+  return a;
+}
+
+// #####################################################
+// Builds a table cell holding a step's actual reading and, for a step
+// that failed, the reason underneath.
+//
+// In:  step - one entry of verdict.steps
+// Out: the <td> element
+//
+// #####################################################
+function actualCell(step) {
+  const td = el("td");
+  if (step.status === "missing") td.appendChild(el("span", "no reading"));
+  else td.appendChild(el("span", step.actual ?? "—"));
+  // A missing step's note only repeats "no reading", so it is left out.
+  if (step.note && step.status === "failed") td.appendChild(el("span", step.note, "why"));
+  return td;
+}
+
+// #####################################################
+// Builds a table and tints each row by its step's status.
+//
+// In:  headers - list of column headings
+//      steps   - the verdict.steps entries the rows stand for
+//      cells   - function turning one step and its position into the
+//                list of cells for its row
+// Out: the <table> element
+//
+// #####################################################
+function stepTable(headers, steps, cells) {
+  const t = table(headers, steps.map(cells));
+  steps.forEach((s, i) => { t.tBodies[0].rows[i].className = s.status; });
+  return t;
+}
+
+// #####################################################
+// Fills the right-hand panel for one run. There are three cases:
+// nothing to show, a run file that cannot be evaluated, or a run with
+// a verdict.
+//
+// In:  entry - one item from runs, or undefined if there are none
+// Out: nothing; the detail panel is redrawn
+//
+// #####################################################
+function renderRun(entry) {
+  detailEl.replaceChildren();
+
+  // Case 1: the runs folder is empty.
+  if (!entry) {
+    detailEl.appendChild(el("p", "No runs found. Add a run file to the runs folder.", "empty"));
+    return;
+  }
+
+  detailEl.appendChild(el("h2", entry.file.replace(/\.yaml$/, "")));
+  detailEl.appendChild(el("div", entry.file, "file"));
+
+  // Case 2: the file is broken or does not fit its preset, so there is
+  // no verdict. Show the problems, which are the same messages
+  // "teststation evaluate" prints.
+  if (!entry.valid) {
+    detailEl.appendChild(el("p", "This run file cannot be evaluated.", "desc"));
+    detailEl.appendChild(el("h3", "Problems"));
+    const problems = el("ul", null, "problems");
+    entry.errors.forEach(p => problems.appendChild(el("li", p, "mono")));
+    detailEl.appendChild(problems);
+    return;
+  }
+
+  // Case 3: a run with a verdict.
+  const v = entry.verdict;
+  const count = status => v.steps.filter(s => s.status === status).length;
+  const passed = count("passed"), failed = count("failed"), missing = count("missing");
+  const recorded = count("recorded");
+
+  // The banner, e.g. "FAILED  2 of 3 checks passed, 1 failed".
+  const banner = el("div", null, "verdict " + v.result);
+  banner.appendChild(el("strong", v.result.toUpperCase()));
+  let tally = `${passed} of ${passed + failed + missing} checks passed`;
+  if (failed) tally += `, ${failed} failed`;
+  if (missing) tally += `, ${missing} missing`;
+  if (recorded) tally += `, ${recorded} recorded without a limit`;
+  banner.appendChild(el("span", tally));
+  detailEl.appendChild(banner);
+
+  // Say plainly when what is shown is not what the file holds.
+  const command = `teststation evaluate runs/${entry.file}`;
+  if (!entry.stored)
+    detailEl.appendChild(el("p", `This verdict is worked out for display only and is not stored with the run yet. Run "${command}" to store it.`, "note"));
+  else if (entry.stale)
+    detailEl.appendChild(el("p", `The preset has changed since this verdict was stored, and judging the run again would give a different result. Run "${command}" to update it.`, "note"));
+
+  // When and where the run happened.
+  detailEl.appendChild(el("h3", "Run"));
+  const dl = el("dl");
+  const fact = (k, v) => {
+    dl.appendChild(el("dt", k));
+    const dd = el("dd");
+    dd.appendChild(v instanceof Node ? v : document.createTextNode(v));
+    dl.appendChild(dd);
+  };
+  const presetLink = el("a", entry.preset_name);
+  presetLink.href = "#" + encodeURIComponent(entry.run.preset + ".yaml");
+  fact("Preset", presetLink);
+  fact("Station", entry.run.station || "—");
+  fact("Started", formatTime(entry.run.started_at));
+  fact("Verdict stored", entry.stored ? formatTime(v.evaluated_at) : "not yet");
+  detailEl.appendChild(dl);
+
+  // The values that let the run down, each with what was expected, what
+  // was read and when.
+  const flagged = v.steps.filter(s => s.status === "failed" || s.status === "missing");
+  if (flagged.length) {
+    detailEl.appendChild(el("h3", "Out-of-range values"));
+    detailEl.appendChild(stepTable(
+      ["Step", "Measures", "Expected", "Actual", "Time"],
+      flagged,
+      s => [mono(s.step), mono(s.measure), s.expected ?? "—", actualCell(s), formatTime(s.time)]
+    ));
+  }
+
+  // Every step, in the order it ran, with its own verdict.
+  detailEl.appendChild(el("h3", "Steps"));
+  detailEl.appendChild(stepTable(
+    ["#", "Step", "Expected", "Actual", "Time", "Verdict"],
+    v.steps,
+    (s, i) => {
+      const reads = s.status !== "no_reading";
+      const word = el("td");
+      word.appendChild(el("span", WORD[s.status] ?? s.status, "status-word"));
+      return [String(i + 1), mono(s.step), reads ? (s.expected ?? "—") : "",
+              reads ? actualCell(s) : "", reads ? formatTime(s.time) : "", word];
+    }
+  ));
+}
+
+// #####################################################
+// Makes one run the selected one: highlights it in the list, records
+// it in the address bar and shows its verdict.
+//
+// In:  file - the run file name; an unknown or empty name selects the
+//             first run
+// Out: nothing; the list highlight, address bar and detail panel are
+//      updated
+//
+// #####################################################
+function selectRun(file) {
+  const entry = runs.find(r => r.file === file) || runs[0];
+  for (const button of listEl.querySelectorAll("button"))
+    button.setAttribute("aria-current", String(entry && button.dataset.file === entry.file));
+  history.replaceState(null, "", "#runs/" + (entry ? encodeURIComponent(entry.file) : ""));
+  renderRun(entry);
+}
+
+// #####################################################
+// Builds the left-hand list in the Runs view: one button per run file.
+//
+// In:  nothing; reads the runs variable
+// Out: nothing; the list is redrawn
+//
+// #####################################################
+function renderRunList() {
+  listEl.replaceChildren();
+  for (const entry of runs) {
+    const button = el("button");
+    button.dataset.file = entry.file;
+    // The pill says the verdict: green for passed, red for failed or for
+    // a file that could not be evaluated.
+    if (!entry.valid) button.appendChild(el("span", "invalid", "badge"));
+    else if (entry.verdict.result === "passed") button.appendChild(el("span", "passed", "badge ok"));
+    else button.appendChild(el("span", "failed", "badge"));
+    const stem = entry.file.replace(/\.yaml$/, "");
+    button.appendChild(el("div", entry.valid ? entry.preset_name : stem, "item-name"));
+    const sub = entry.valid
+      ? `${stem} · ${formatTime(entry.run.started_at)}`
+      : `${entry.errors.length} problem${entry.errors.length === 1 ? "" : "s"}`;
+    button.appendChild(el("div", sub, "item-sub"));
+    button.addEventListener("click", () => selectRun(entry.file));
+    const li = el("li");
+    li.appendChild(button);
+    listEl.appendChild(li);
+  }
+}
+
+// #####################################################
+// Switches between the Presets and Runs views and selects one file in
+// the chosen view.
+//
+// In:  next - "presets" or "runs"
+//      file - the file to select in that view; empty selects the first
+// Out: nothing; the switch, summary line, list and detail panel are
+//      redrawn
+//
+// #####################################################
+function show(next, file) {
+  view = next;
+  viewButtons.forEach(b => b.setAttribute("aria-pressed", String(b.dataset.view === view)));
+  listPanelEl.setAttribute("aria-label", view === "runs" ? "Runs" : "Presets");
+  if (view === "runs") {
+    const invalid = runs.filter(r => !r.valid).length;
+    const passed = runs.filter(r => r.valid && r.verdict.result === "passed").length;
+    summaryEl.textContent = `${runs.length} run${runs.length === 1 ? "" : "s"}: ${passed} passed, ${runs.length - passed - invalid} failed` + (invalid ? `, ${invalid} invalid` : "");
+    renderRunList();
+    selectRun(file);
+  } else {
+    const invalid = entries.filter(e => !e.valid).length;
+    summaryEl.textContent = `${entries.length - invalid} ready to use` + (invalid ? `, ${invalid} invalid` : "");
+    renderList();
+    select(file);
+  }
+}
+
+// #####################################################
+// Shows whatever the address names after the #: "#runs/<file>" for a
+// run, "#<file>" for a preset.
+//
+// In:  nothing; reads location.hash
+// Out: nothing; the page is redrawn
+//
+// #####################################################
+function route() {
+  const hash = decodeURIComponent(location.hash.slice(1));
+  if (hash.startsWith("runs/")) show("runs", hash.slice("runs/".length));
+  else show("presets", hash);
+}
+
+// #####################################################
+// Makes one entry the selected one: highlights it in the list, records
+// it in the address bar and shows its details.
+//
+// In:  file - the file name to select, e.g. "gpio_loopback.yaml"; an
+//             unknown or empty name selects the first valid preset
+// Out: nothing; the list highlight, address bar and detail panel are
+//      updated
+//
+// #####################################################
+function select(file) {
+  // If the name is unknown (or empty, as on first load), fall back to the
+  // first valid preset, then to the first entry of any kind.
+  const entry = entries.find(e => e.file === file) || entries.find(e => e.valid) || entries[0];
+  for (const button of listEl.querySelectorAll("button"))
+    button.setAttribute("aria-current", String(entry && button.dataset.file === entry.file));
+  // Put the file name after the # in the address, so a refresh or a shared
+  // link opens the same preset. replaceState changes the address without
+  // reloading the page or adding a history entry.
+  if (entry) history.replaceState(null, "", "#" + encodeURIComponent(entry.file));
+  renderDetail(entry);
+}
+
+// #####################################################
+// Builds the left-hand list: one button per file.
+//
+// In:  nothing; reads the entries variable
+// Out: nothing; the list is redrawn
+//
+// #####################################################
+function renderList() {
+  listEl.replaceChildren();
+  for (const entry of entries) {
+    const button = el("button");
+    // Remember which file this button stands for; select() reads it back.
+    button.dataset.file = entry.file;
+    if (!entry.valid) button.appendChild(el("span", "invalid", "badge"));
+    // A valid preset shows its display name; a rejected file has none we
+    // can trust, so it shows its file name.
+    button.appendChild(el("div", entry.valid ? entry.preset.name : entry.file, "item-name"));
+    const sub = entry.valid
+      ? `${entry.preset.steps.length} steps · ${entry.preset.report.length} measurements`
+      : `${entry.errors.length} problem${entry.errors.length === 1 ? "" : "s"}`;
+    button.appendChild(el("div", sub, "item-sub"));
+    button.addEventListener("click", () => select(entry.file));
+    const li = el("li");
+    li.appendChild(button);
+    listEl.appendChild(li);
+  }
+}
+
+// #####################################################
+// Fetches one list from the server.
+//
+// In:  url - "/api/presets" or "/api/runs"
+// Out: the list the server sent; throws if the server cannot be
+//      reached or answers with an error
+//
+// #####################################################
+async function fetchList(url) {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`server answered ${response.status}`);
+  return response.json();
+}
+
+// #####################################################
+// Fetches the presets and runs from the server and draws the page.
+// Runs once, when the page opens.
+//
+// In:  nothing
+// Out: nothing; fills the entries and runs variables and draws the
+//      view named in the address, or shows an error in the summary
+//      line if the server cannot be reached
+//
+// #####################################################
+async function load() {
+  try {
+    // Both requests go out at once rather than one after the other.
+    [entries, runs] = await Promise.all([fetchList("/api/presets"), fetchList("/api/runs")]);
+  } catch (e) {
+    // The server is down or sent something unexpected. Say so in place of
+    // "Loading…" rather than leaving the page stuck.
+    summaryEl.textContent = "Could not load presets and runs: " + e.message;
+    return;
+  }
+  // Show whatever is named after the # in the address, if anything.
+  route();
+}
+
+// The Presets / Runs switch: open the chosen view at its first entry.
+viewButtons.forEach(b => b.addEventListener("click", () => show(b.dataset.view, "")));
+
+// Follow the address bar when the part after # changes without a reload,
+// for example when the user edits it, pastes a link into an open tab, or
+// follows a link between a run and its preset.
+window.addEventListener("hashchange", route);
+load();
+</script>
+</body>
+</html>

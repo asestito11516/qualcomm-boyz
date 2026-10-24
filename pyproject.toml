@@ -1,0 +1,41 @@
+# Describes the project to Python's packaging tools. "pip install -e ." reads
+# this file to learn the package's name, what it depends on and where its
+# code lives.
+
+# How to build the package. setuptools is the standard tool for this.
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "teststation"
+version = "0.1.0"
+description = "Agentic test stations on Arduino UNO Q"
+requires-python = ">=3.10"
+# Installed automatically with the package.
+dependencies = [
+    "pydantic>=2.5,<3",   # checks data against the classes in schema.py
+    "PyYAML>=6",          # reads YAML files
+]
+
+# Extras needed only for development, installed with: pip install -e ".[dev]"
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+# Creates a "teststation" command that runs main() in __main__.py, so
+# "teststation validate" works as well as "python -m teststation validate".
+[project.scripts]
+teststation = "teststation.__main__:main"
+
+# The code is under src/, not at the top level of the repository.
+[tool.setuptools.packages.find]
+where = ["src"]
+
+# Non-Python files to ship inside the package. Without this the web page
+# would be left out of an installed copy.
+[tool.setuptools.package-data]
+teststation = ["web/*.html"]
+
+# Lets "python -m pytest" find the tests without being told where they are.
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -1,0 +1,44 @@
+# Test run: the readings one station took while running a preset.
+# The verdict section is written by "teststation evaluate". Editing it by
+# hand changes nothing; run the command again instead.
+preset: i2c_sensor_read
+station: uno-q-01
+started_at: '2026-10-19T10:02:11+00:00'
+readings:
+- step: find_sensor
+  value: true
+  time: '2026-10-19T10:02:11.004000+00:00'
+- step: read_id
+  value: 165
+  time: '2026-10-19T10:02:11.009000+00:00'
+- step: read_temperature
+  value: 2350
+  time: '2026-10-19T10:02:11.015000+00:00'
+verdict:
+  result: passed
+  evaluated_at: '2026-10-20T16:07:36.287375+00:00'
+  steps:
+  - step: find_sensor
+    action: i2c_scan
+    measure: sensor_present
+    expected: device answers
+    status: passed
+    actual: device answers
+    value: true
+    time: '2026-10-19T10:02:11.004000+00:00'
+  - step: read_id
+    action: i2c_read
+    measure: device_id
+    expected: '165'
+    status: passed
+    actual: '165'
+    value: 165.0
+    time: '2026-10-19T10:02:11.009000+00:00'
+  - step: read_temperature
+    action: i2c_read
+    measure: temperature
+    expected: 15 to 35 degC
+    status: passed
+    actual: 23.5 degC (raw 2350)
+    value: 23.5
+    time: '2026-10-19T10:02:11.015000+00:00'
