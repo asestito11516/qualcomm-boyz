@@ -24,5 +24,10 @@ data/
 logs/
 *.sqlite3*
 
+# The web app's packages, and its build: "npm run build" in frontend/ writes
+# it into the package, so it is rebuilt rather than tracked.
+frontend/node_modules/
+src/teststation/web/
+
 # macOS folder metadata.
 .DS_Store

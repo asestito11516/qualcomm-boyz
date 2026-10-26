@@ -1,6 +1,7 @@
 """Role boundaries. Replace simulation adapters when physical boards are available."""
-import math
+import statistics
 
+from .classifier import classify
 from ..safety import SafeCommandExecutor, SafetyValidator, load_limits
 from ..safety.mock_hardware import MockHardware
 
@@ -13,8 +14,26 @@ def simulated_dut_io(payload):
     return {"mode": "simulation", "dut_response": "hello from DUT"}
 
 
+# Reference samples the simulated monitor returns for each injected fault,
+# against limits of 3.0-3.6 V. Simulation only: lets a run produce each
+# failure category on purpose, so the triage classifier can be checked
+# against a known answer.
+SIMULATED_SAMPLES = {
+    "none": [3.29, 3.31, 3.30, 3.32, 3.28],
+    "out_of_range": [4.21, 4.19, 4.20, 4.22, 4.18],
+    "intermittent": [3.30, 4.40, 3.31, 3.29, 4.38],
+    "no_signal": [0.0, 0.0, 0.0, 0.0, 0.0],
+    "noisy": [2.1, 4.4, 2.5, 4.0, 1.9],
+    "bad_probe": [12.0, 12.0, 12.0, 12.0, 12.0],
+}
+
+
 def simulated_reference_measurement(payload):
-    return {"voltage_v": 3.3, "min_v": 3.0, "max_v": 3.6}
+    fault = payload.get("simulated_fault", "none")
+    if fault not in SIMULATED_SAMPLES:
+        raise ValueError(f"unknown simulated_fault {fault!r}; use one of {sorted(SIMULATED_SAMPLES)}")
+    samples = SIMULATED_SAMPLES[fault]
+    return {"voltage_v": statistics.median(samples), "samples": samples, "min_v": 3.0, "max_v": 3.6}
 
 
 def process(role, message, orchestrator, station=None):
@@ -51,20 +70,22 @@ def process(role, message, orchestrator, station=None):
     elif role == "monitor":
         payload["reference"] = dispatch("read_reference", {}, lambda: simulated_reference_measurement(payload))
     elif role == "triage":
-        dispatch("classify", {}, lambda: None)
-        reference = payload.get("reference", {})
-        values = [reference.get(key) for key in ("voltage_v", "min_v", "max_v")]
-        valid = all(type(value) in (int, float) and math.isfinite(value) for value in values)
-        if not valid or values[1] > values[2]:
-            classification = "unknown"
-        else:
-            classification = "pass" if values[1] <= values[0] <= values[2] else "voltage_out_of_range"
-        payload["triage"] = {"classification": classification, "method": "deterministic_threshold_v1"}
+        payload["triage"] = dispatch("classify", {}, lambda: classify(payload))
     elif role == "reasoner_reporter":
         dispatch("draft_report", {}, lambda: None)
-        classification = payload["triage"]["classification"]
+        triage = payload["triage"]
+        if triage["classification"] == "pass":
+            summary = "Simulated run passed."
+        elif triage["classification"] == "unknown" and triage.get("best_guess"):
+            summary = (f"Simulated run failed; cause unknown (best guess {triage['best_guess'].replace('_', ' ')}"
+                       f" at {triage['confidence']:.0%}, below the {triage['threshold']:.0%} threshold).")
+        elif triage["classification"] == "unknown":
+            summary = "Simulated run failed; cause unknown (the evidence points equally at more than one cause)."
+        else:
+            summary = (f"Simulated run failed: {triage['classification'].replace('_', ' ')}"
+                       f" ({triage['confidence']:.0%} confidence).")
         payload["report"] = {
-            "summary": f"Simulated hello-world run: {classification}.",
+            "summary": summary,
             "evidence": ["payload.execution", "payload.reference", "payload.triage"],
             "method": "template_v1", "requires_human_review": True,
         }

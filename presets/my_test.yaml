@@ -1,0 +1,27 @@
+schema_version: 1
+id: my_test
+name: My test
+description: What this test checks.
+
+connections:
+  pins:
+    drive: D2
+    sense: D3
+
+limits:
+  allowed_pins: [D2, D3]
+  voltage: { min: 0.0, max: 3.3 }
+  max_reruns: 2
+
+steps:
+  - id: drive_high
+    action: gpio_write
+    pin: drive
+    value: high
+  - id: read_high
+    action: gpio_read
+    pin: sense
+    measure: sense_when_high
+    expect: high
+
+report: [sense_when_high]

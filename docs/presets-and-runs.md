@@ -2,10 +2,10 @@
 
 The **preset format** (the YAML files that describe a test, and the
 validator that checks them), **limit evaluation** (comparing a run's
-readings with its preset to give a pass/fail verdict), and a small web page
-for browsing both. Code: `src/teststation/` (`loader.py`, `schema.py`,
-`runs.py`, `verdict.py`, `server.py`, `web/`). Setup is in the
-[top-level README](../README.md).
+readings with its preset to give a pass/fail verdict), and the Presets and
+Runs pages of the web app. Code: `src/teststation/` (`loader.py`,
+`schema.py`, `runs.py`, `verdict.py`, `server.py`) and `frontend/`. Setup is
+in the [top-level README](../README.md).
 
 ## Using presets
 
@@ -24,21 +24,18 @@ presets/my_test.yaml: steps[2].pin: 'led' is not declared in connections.pins
 presets/my_test.yaml: report[0]: no step measures 'led_state'
 ```
 
-Browse the presets and runs in a browser at http://127.0.0.1:8000:
-
-```bash
-python -m teststation serve
-```
-
-The page has two views, switched with the buttons at the top. **Presets**
-lists every preset and shows the connections, limits and steps of
-the one you select, and links to its runs. Under "Validity checks" it lists each check the
+Or use the web app (`teststation serve`, see the
+[top-level README](../README.md#web-app)). **Presets** lists every preset
+and shows the connections, limits and steps of the one you select, and
+links to its runs. Under "Validity checks" it lists each check the
 validator makes and whether the file passed it, failed it (with the error
-messages) or was not checked because an earlier check failed. It re-reads
-the files on each refresh. **Runs** shows each run's verdict (see
-[Runs and verdicts](#runs-and-verdicts)). Use `--host 0.0.0.0` to
-reach it from another machine, and `--presets DIR` or `--runs DIR` to point
-it elsewhere.
+messages) or was not checked because an earlier check failed. **Edit**,
+**Duplicate** and **New preset** open a YAML editor that re-runs the checks
+as you type; it only saves a preset that passes every check. **Runs** shows
+each run's verdict (see [Runs and verdicts](#runs-and-verdicts)), and
+**Store verdict** / **Evaluate all** do the same as `teststation evaluate`.
+Use `--host 0.0.0.0` to reach it from another machine, and `--presets DIR`
+or `--runs DIR` to point it elsewhere.
 
 From Python:
 
@@ -48,7 +45,7 @@ from teststation import load_preset, PresetError
 preset = load_preset("presets/gpio_loopback.yaml")   # raises PresetError
 ```
 
-`check_preset(path)` returns the per-check results the web page shows: one
+`check_preset(path)` returns the per-check results the web app shows: one
 entry per check with a `status` of `passed`, `failed` or `not_checked`.
 
 Run the tests with `python -m pytest`.
@@ -186,7 +183,7 @@ runs/gpio_loopback_002.yaml: FAILED
 ```
 
 The command exits with status 1 if any run failed or could not be evaluated.
-The web page's Runs view shows the same verdict, with a table of the
+The web app's Runs page shows the same verdict, with a table of the
 out-of-range values (expected, actual and time) and every step's verdict.
 
 The files in `runs/` now are examples written by hand, two or three per
@@ -260,5 +257,5 @@ also holds `expected`, `actual` and `time`, plus a `note` such as `above the
 maximum of 35 degC`.
 
 Running `evaluate` again replaces the stored verdict. If a preset is edited
-after its runs were evaluated, the web page marks each stored verdict that
+after its runs were evaluated, the web app marks each stored verdict that
 would now come out differently, so you know to run `evaluate` again.

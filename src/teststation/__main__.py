@@ -6,7 +6,7 @@ does the work; it holds no logic of its own.
 
     python -m teststation validate [FILES OR FOLDERS...]
     python -m teststation evaluate [FILES OR FOLDERS...] [--presets DIR]
-    python -m teststation serve [--presets DIR] [--runs DIR] [--host HOST] [--port PORT]
+    python -m teststation serve [--presets DIR] [--runs DIR] [--config DIR] [--host HOST] [--port PORT]
     python -m teststation node --role ROLE [--config FILE] [--data-dir DIR] [--limits FILE]
     python -m teststation cluster-demo
     python -m teststation approve DATABASE MESSAGE_ID
@@ -122,11 +122,11 @@ def _evaluate(args):
 
 
 #####################################################
-# Handles the "serve" command: starts the web page and runs until
+# Handles the "serve" command: starts the web app and runs until
 # Ctrl+C.
 #
-# In:  args - the parsed command line; uses args.presets, args.host
-#             and args.port
+# In:  args - the parsed command line; uses args.presets, args.runs,
+#             args.config, args.host and args.port
 # Out: the exit code, always 0
 #
 #####################################################
@@ -135,7 +135,7 @@ def _serve(args):
     # web server code it never uses.
     from .server import serve
 
-    serve(args.presets, args.host, args.port, runs_dir=args.runs)
+    serve(args.presets, args.host, args.port, runs_dir=args.runs, config_dir=args.config)
     return 0
 
 
@@ -192,9 +192,12 @@ def main(argv=None):
     evaluate.add_argument("--presets", type=Path, default=Path("presets"))
     evaluate.set_defaults(func=_evaluate)
 
-    serve = sub.add_parser("serve", help="run the presets and runs web page")
+    serve = sub.add_parser("serve", help="run the web app (presets, runs, stations, cluster)")
     serve.add_argument("--presets", type=Path, default=Path("presets"))
     serve.add_argument("--runs", type=Path, default=Path("runs"))
+    serve.add_argument(
+        "--config", type=Path, default=Path("config"), help="folder with cluster.json and stations/"
+    )
     # 127.0.0.1 means "this machine only". Use 0.0.0.0 to allow other
     # machines on the network to open the page.
     serve.add_argument("--host", default="127.0.0.1")

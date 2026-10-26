@@ -1,52 +1,117 @@
-"""Small web server for the presets and runs page. Standard library only.
+"""Web server for the test station: a JSON API plus the React app.
 
-The server answers three addresses:
+The React app (frontend/) is built into web/ inside this package, and this
+server hands it to the browser. Everything the app shows comes from the
+/api addresses:
 
-    /             the web page (web/index.html)
-    /api/presets  every preset and its validation result, as JSON
-    /api/runs     every run and its verdict, as JSON
+    GET  /api/presets                 every preset and its validity checks
+    GET  /api/presets/<id>            one preset, with its YAML text
+    POST /api/presets/check           check YAML text without saving it
+    PUT  /api/presets/<id>            save a preset; refused unless valid
+    GET  /api/runs                    every run and its verdict
+    POST /api/runs/evaluate           store the verdict in every run file
+    POST /api/runs/<file>/evaluate    store the verdict in one run file
+    GET  /api/stations                every station's safety limits
+    GET  /api/cluster                 each node's address and health
+    GET  /api/cluster/actions         the action policy and the simulated faults
+    GET  /api/cluster/<role>/results  one node's processed messages
+    POST /api/cluster/submit          send a new run to the executor
 
-The page is static; all the data it shows comes from the second address.
-It uses Python's built-in http.server so the board needs no extra packages.
-That server is meant for a lab network, not for the public internet.
+There is deliberately no approval address: tier 3 actions are approved with
+"teststation approve" in a local shell (see docs/cluster.md). The server is
+meant for a lab network, not for the public internet.
 """
 
 import json
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import os
+import re
+import tempfile
+import urllib.error
+import urllib.request
+import uuid
 from importlib.resources import files
+from pathlib import Path
 
-from .loader import scan_presets
-from .runs import judge_run, scan_runs
+import yaml
+from flask import Flask, abort, jsonify, request, send_from_directory
+
+from .cluster.contract import ROLES, envelope
+from .cluster.roles import SIMULATED_SAMPLES
+from .loader import _inspect, _summarise, scan_presets
+from .runs import RunError, judge_run, record_verdict, scan_runs
+from .safety import LimitsConfigError, load_limits
+
+# Preset ids double as file names, so only these characters are accepted
+# from the browser. This also stops a request reaching a file outside the
+# presets folder.
+_ID = re.compile(r"^[a-z][a-z0-9_]*$")
+
+# How long to wait for a node before calling it offline.
+_NODE_TIMEOUT_S = 1.0
+
+# Where the built React app lives inside the package.
+_WEB = files("teststation").joinpath("web")
 
 
 #####################################################
-# Builds the data the page needs.
+# Builds the data the presets page needs.
 #
 # In:  presets_dir - the folder of preset files
 # Out: a list with one dict per file, shaped
-#      {"file", "valid", "errors", "checks", "preset"}, ready to send
-#      as JSON
+#      {"id", "file", "valid", "errors", "checks", "preset"}
 #
 #####################################################
 def _presets_payload(presets_dir):
     # Re-read on every request so edits to preset files show up on refresh.
     return [
         {
+            "id": path.stem,
             "file": path.name,
             "valid": preset is not None,
             # Empty for a valid file.
             "errors": problems,
             # One entry per validity check, saying whether it passed, failed
-            # or could not be run. The page only displays these; the
-            # checking itself is all done in loader.py.
+            # or could not be run. The checking itself is all in loader.py.
             "checks": checks,
-            # model_dump turns the Preset object back into plain dicts and
-            # lists that json can write. by_alias=True writes "register"
-            # (the YAML label) rather than "reg" (the Python attribute).
+            # by_alias=True writes "register" (the YAML label) rather than
+            # "reg" (the Python attribute).
             "preset": preset.model_dump(by_alias=True) if preset else None,
         }
         for path, preset, problems, checks in scan_presets(presets_dir)
     ]
+
+
+#####################################################
+# Checks preset YAML text as if it were saved under a given id.
+#
+# The loader works on files (the id must match the file name), so the
+# text is written to a temporary folder first.
+#
+# In:  text      - the YAML text
+#      preset_id - the id it will be saved as; None takes it from the
+#                  text's own "id" field
+# Out: a dict shaped {"valid", "errors", "checks", "preset"}
+#
+#####################################################
+def _check_text(text, preset_id=None):
+    if preset_id is None:
+        try:
+            data = yaml.safe_load(text)
+            preset_id = data.get("id") if isinstance(data, dict) else None
+        except yaml.YAMLError:
+            preset_id = None
+        if not isinstance(preset_id, str) or not _ID.match(preset_id):
+            preset_id = "untitled"
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / f"{preset_id}.yaml"
+        path.write_text(text, encoding="utf-8")
+        preset, failures, not_run = _inspect(path)
+    return {
+        "valid": preset is not None,
+        "errors": [message.replace(str(path), f"{preset_id}.yaml") for _, message in failures],
+        "checks": _summarise(failures, not_run),
+        "preset": preset.model_dump(by_alias=True) if preset else None,
+    }
 
 
 #####################################################
@@ -63,19 +128,18 @@ def _outcome(verdict):
 
 
 #####################################################
-# Builds the run data the page needs.
+# Builds the run data the runs page needs.
 #
 # A run that has been through "teststation evaluate" is shown with the
 # verdict stored in its file. One that has not is judged now, and marked
-# as not stored, so the page can say so. A stored verdict that no longer
-# matches the preset (because the preset was edited after the run was
-# evaluated) is marked stale.
+# as not stored. A stored verdict that no longer matches the preset
+# (because the preset was edited after the run was evaluated) is marked
+# stale.
 #
 # In:  runs_dir    - the folder of run files
 #      presets_dir - the folder of preset files
 # Out: a list with one dict per file, shaped {"file", "valid", "errors",
-#      "run", "preset_name", "verdict", "stored", "stale"}, ready to send
-#      as JSON
+#      "run", "preset_name", "verdict", "stored", "stale"}
 #
 #####################################################
 def _runs_payload(runs_dir, presets_dir):
@@ -104,73 +168,264 @@ def _runs_payload(runs_dir, presets_dir):
 
 
 #####################################################
-# Creates the request handler class for one presets folder and one runs
-# folder.
+# Loads every station limits file.
 #
-# http.server creates a new handler object for every request and gives
-# us no way to pass it arguments. Defining the class inside this
-# function lets it see presets_dir and runs_dir anyway.
-#
-# In:  presets_dir - the folder of preset files to serve
-#      runs_dir    - the folder of run files to serve
-# Out: a handler class to give to ThreadingHTTPServer
+# In:  stations_dir - the folder of station_N.json files
+# Out: a list with one dict per file, shaped {"file", "valid", "error",
+#      "limits"}; a broken file is listed with its error, not skipped
 #
 #####################################################
-def _make_handler(presets_dir, runs_dir):
-    #####################################################
-    # Answers the browser's requests. http.server creates one of these
-    # for every request and calls do_GET on it.
-    #
-    # In:  one HTTP request, supplied by http.server
-    # Out: one HTTP response, written back to the browser
-    #
-    #####################################################
-    class Handler(BaseHTTPRequestHandler):
-        #####################################################
-        # Writes one complete response.
-        #
-        # In:  status       - HTTP status code, e.g. 200 or 404
-        #      content_type - what the body is, e.g. "application/json"
-        #      body         - the content to send, as bytes
-        # Out: nothing; the response is written to the browser
-        #
-        #####################################################
-        def _send(self, status, content_type, body):
-            self.send_response(status)
-            self.send_header("Content-Type", content_type)
-            self.send_header("Content-Length", str(len(body)))
-            # Tell the browser not to keep a copy, so a refresh always shows
-            # the current files.
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            self.wfile.write(body)
+def _stations_payload(stations_dir):
+    payload = []
+    for path in sorted(Path(stations_dir).glob("*.json")):
+        try:
+            limits = load_limits(path)
+        except LimitsConfigError as e:
+            payload.append({"file": path.name, "valid": False, "error": str(e), "limits": None})
+            continue
+        payload.append({
+            "file": path.name,
+            "valid": True,
+            "error": None,
+            "limits": {
+                "station_id": limits.station_id,
+                "max_voltage_v": limits.max_voltage_v,
+                "max_current_a": limits.max_current_a,
+                "allowed_pins": list(limits.allowed_pins),
+                "temperature_ceiling_c": limits.temperature_ceiling_c,
+                "max_retries": limits.max_retries,
+            },
+        })
+    return payload
 
-        #####################################################
-        # Called by http.server for every GET request. Answers "/"
-        # with the web page, "/api/presets" with the preset data,
-        # "/api/runs" with the run data, and anything else with 404.
-        #
-        # In:  self - the request; self.path is the address asked for
-        # Out: nothing; the response is written to the browser
-        #
-        #####################################################
-        def do_GET(self):
-            if self.path == "/":
-                # files("teststation") finds the installed package, wherever
-                # it is, so this works from any working directory.
-                page = files("teststation").joinpath("web/index.html").read_bytes()
-                self._send(200, "text/html; charset=utf-8", page)
-            elif self.path == "/api/presets":
-                body = json.dumps(_presets_payload(presets_dir)).encode("utf-8")
-                self._send(200, "application/json", body)
-            elif self.path == "/api/runs":
-                body = json.dumps(_runs_payload(runs_dir, presets_dir)).encode("utf-8")
-                self._send(200, "application/json", body)
+
+#####################################################
+# Sends one request to a node and returns its JSON answer.
+#
+# In:  url     - the full address, e.g. http://127.0.0.1:8711/health
+#      message - a dict to POST, or None for a GET
+# Out: the decoded JSON; raises OSError if the node cannot be reached
+#      and ValueError if it refuses the request
+#
+#####################################################
+def _node_request(url, message=None):
+    data = json.dumps(message).encode() if message is not None else None
+    req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=_NODE_TIMEOUT_S) as response:
+            return json.load(response)
+    except urllib.error.HTTPError as e:
+        # The node answered but refused, e.g. a malformed message (400).
+        try:
+            reason = json.load(e).get("error", str(e))
+        except ValueError:
+            reason = str(e)
+        raise ValueError(reason) from None
+
+
+#####################################################
+# Creates the Flask app for one set of folders.
+#
+# In:  presets_dir - the folder of preset files
+#      runs_dir    - the folder of run files
+#      config_dir  - the folder holding cluster.json and stations/
+# Out: the Flask app, ready for app.run() or app.test_client()
+#
+#####################################################
+def create_app(presets_dir="presets", runs_dir="runs", config_dir="config"):
+    presets_dir, runs_dir, config_dir = Path(presets_dir), Path(runs_dir), Path(config_dir)
+    app = Flask(__name__, static_folder=None)
+
+    def peers():
+        # Re-read so an edited cluster.json is picked up without a restart.
+        path = config_dir / "cluster.json"
+        if not path.is_file():
+            return {}
+        config = json.loads(path.read_text())
+        return {role: f"http://{s['host']}:{s['port']}" for role, s in config.items() if role in ROLES}
+
+    def run_path(name):
+        # Only names that are already in the runs folder; nothing else on
+        # disk can be reached through this address.
+        path = runs_dir / name
+        if not name.endswith(".yaml") or path.name != name or not path.is_file():
+            abort(404, description=f"no run file {name}")
+        return path
+
+    @app.after_request
+    def no_cache(response):
+        # A refresh always shows the current files.
+        if request.path.startswith("/api/"):
+            response.headers["Cache-Control"] = "no-store"
+        return response
+
+    @app.errorhandler(400)
+    @app.errorhandler(404)
+    @app.errorhandler(422)
+    @app.errorhandler(502)
+    def json_error(error):
+        if request.path.startswith("/api/"):
+            return jsonify({"error": error.description}), error.code
+        return error
+
+    # Presets ---------------------------------------------------------
+
+    @app.get("/api/presets")
+    def presets():
+        return jsonify(_presets_payload(presets_dir))
+
+    @app.get("/api/presets/<preset_id>")
+    def preset(preset_id):
+        path = presets_dir / f"{preset_id}.yaml"
+        if not _ID.match(preset_id) or not path.is_file():
+            abort(404, description=f"no preset {preset_id}")
+        text = path.read_text(encoding="utf-8")
+        return jsonify({"id": preset_id, "file": path.name, "yaml": text, **_check_text(text, preset_id)})
+
+    @app.post("/api/presets/check")
+    def check():
+        body = request.get_json(silent=True) or {}
+        if not isinstance(body.get("yaml"), str):
+            abort(400, description="send {\"yaml\": \"...\"}")
+        preset_id = body.get("id")
+        if preset_id is not None and (not isinstance(preset_id, str) or not _ID.match(preset_id)):
+            abort(400, description="id must be lowercase letters, digits and underscores")
+        return jsonify(_check_text(body["yaml"], preset_id))
+
+    @app.put("/api/presets/<preset_id>")
+    def save_preset(preset_id):
+        if not _ID.match(preset_id):
+            abort(400, description="id must be lowercase letters, digits and underscores")
+        body = request.get_json(silent=True) or {}
+        text = body.get("yaml")
+        if not isinstance(text, str):
+            abort(400, description="send {\"yaml\": \"...\"}")
+        result = _check_text(text, preset_id)
+        if not result["valid"]:
+            # Only valid presets reach the presets folder.
+            return jsonify({"error": "preset is not valid", **result}), 422
+        presets_dir.mkdir(parents=True, exist_ok=True)
+        path = presets_dir / f"{preset_id}.yaml"
+        created = not path.exists()
+        temporary = path.with_name(path.name + ".tmp")
+        temporary.write_text(text, encoding="utf-8")
+        os.replace(temporary, path)
+        return jsonify({"id": preset_id, "file": path.name, "created": created, **result}), 201 if created else 200
+
+    # Runs ------------------------------------------------------------
+
+    @app.get("/api/runs")
+    def runs():
+        return jsonify(_runs_payload(runs_dir, presets_dir))
+
+    @app.post("/api/runs/<name>/evaluate")
+    def evaluate_run(name):
+        path = run_path(name)
+        try:
+            record_verdict(path, presets_dir)
+        except RunError as e:
+            return jsonify({"error": "run could not be evaluated", "problems": e.problems}), 422
+        return jsonify(next(e for e in _runs_payload(runs_dir, presets_dir) if e["file"] == name))
+
+    @app.post("/api/runs/evaluate")
+    def evaluate_all():
+        results = []
+        for path in sorted(runs_dir.glob("*.yaml")):
+            try:
+                verdict = record_verdict(path, presets_dir)
+            except RunError as e:
+                results.append({"file": path.name, "result": None, "problems": e.problems})
             else:
-                # Anything else, including attempts to reach other files.
-                self._send(404, "text/plain; charset=utf-8", b"not found")
+                results.append({"file": path.name, "result": verdict["result"], "problems": []})
+        return jsonify(results)
 
-    return Handler
+    # Stations --------------------------------------------------------
+
+    @app.get("/api/stations")
+    def stations():
+        return jsonify(_stations_payload(config_dir / "stations"))
+
+    # Cluster ---------------------------------------------------------
+
+    @app.get("/api/cluster")
+    def cluster():
+        nodes = []
+        for role, url in peers().items():
+            try:
+                health = _node_request(url + "/health")
+                nodes.append({"role": role, "url": url, "online": health.get("status") == "ready"})
+            except (OSError, ValueError):
+                nodes.append({"role": role, "url": url, "online": False})
+        return jsonify({"roles": list(ROLES), "nodes": nodes})
+
+    @app.get("/api/cluster/actions")
+    def actions():
+        policy = json.loads(files("teststation").joinpath("cluster/action_policy.json").read_text())
+        return jsonify({"policy": policy, "simulated_faults": list(SIMULATED_SAMPLES)})
+
+    @app.get("/api/cluster/<role>/results")
+    def node_results(role):
+        url = peers().get(role)
+        if url is None:
+            abort(404, description=f"no node {role} in cluster.json")
+        try:
+            return jsonify(_node_request(url + "/results"))
+        except (OSError, ValueError) as e:
+            abort(502, description=f"{role} is not reachable: {e}")
+
+    @app.post("/api/cluster/submit")
+    def submit():
+        url = peers().get("executor")
+        if url is None:
+            abort(404, description="no executor in cluster.json")
+        body = request.get_json(silent=True) or {}
+        action, arguments = body.get("action"), body.get("arguments", {})
+        if not isinstance(action, str) or not isinstance(arguments, dict):
+            abort(400, description="send {\"action\": \"...\", \"arguments\": {...}}")
+        run_id = body.get("run_id") or f"web-{uuid.uuid4().hex[:8]}"
+        payload = {"action": action, "arguments": arguments, "trace": []}
+        # Simulation only: the monitor shapes its readings to this fault so
+        # the triage classifier can be checked against a known cause.
+        fault = body.get("simulated_fault")
+        if fault not in (None, "", "none"):
+            if fault not in SIMULATED_SAMPLES:
+                abort(400, description=f"simulated_fault must be one of {sorted(SIMULATED_SAMPLES)}")
+            payload["simulated_fault"] = fault
+        try:
+            message = envelope(run_id, "executor", payload)
+        except ValueError as e:
+            abort(400, description=str(e))
+        try:
+            ack = _node_request(url + "/messages", message)
+        except ValueError as e:
+            abort(400, description=f"executor refused the message: {e}")
+        except OSError as e:
+            abort(502, description=f"executor is not reachable: {e}")
+        return jsonify({"run_id": run_id, **ack}), 202
+
+    # The React app ---------------------------------------------------
+
+    @app.get("/", defaults={"path": ""})
+    @app.get("/<path:path>")
+    def app_files(path):
+        if path.startswith("api/"):
+            abort(404, description="no such address")
+        web = Path(str(_WEB))
+        if not (web / "index.html").is_file():
+            return (
+                "<h1>The web app is not built</h1>"
+                "<p>Run <code>npm install</code> and <code>npm run build</code> in "
+                "<code>frontend/</code>, then refresh. The API is running at "
+                "<a href=\"/api/presets\">/api/presets</a>.</p>",
+                503,
+            )
+        if path and (web / path).is_file():
+            return send_from_directory(web, path)
+        # Any other address is a page of the app; React picks the page
+        # from the address.
+        return send_from_directory(web, "index.html")
+
+    return app
 
 
 #####################################################
@@ -181,22 +436,16 @@ def _make_handler(presets_dir, runs_dir):
 #                    only, 0.0.0.0 allows other machines
 #      port        - port number to listen on
 #      runs_dir    - the folder of run files to serve
+#      config_dir  - the folder holding cluster.json and stations/
 # Out: nothing; returns once the server has been stopped
 #
 #####################################################
-def serve(presets_dir, host="127.0.0.1", port=8000, runs_dir="runs"):
-    # "Threading" handles each request on its own thread, so one slow
-    # browser cannot block another.
-    server = ThreadingHTTPServer((host, port), _make_handler(presets_dir, runs_dir))
+def serve(presets_dir, host="127.0.0.1", port=8000, runs_dir="runs", config_dir="config"):
+    app = create_app(presets_dir, runs_dir, config_dir)
     print(
-        f"Presets and runs on http://{host}:{port} "
-        f"(presets from {presets_dir}, runs from {runs_dir})"
+        f"Test station on http://{host}:{port} "
+        f"(presets from {presets_dir}, runs from {runs_dir}, config from {config_dir})"
     )
-    try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        # Ctrl+C is the normal way to stop; exit without a traceback.
-        pass
-    finally:
-        # Release the port whichever way we stop.
-        server.server_close()
+    # threaded=True handles each request on its own thread, so one slow
+    # node cannot block the page.
+    app.run(host, port, threaded=True)

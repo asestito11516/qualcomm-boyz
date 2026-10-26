@@ -56,12 +56,15 @@ class ContractAndRecoveryTests(unittest.TestCase):
             node.db.close()
 
     def test_classifier_handles_fault_and_missing_evidence(self):
-        for reference, expected in (({}, "unknown"),
-                                     ({"voltage_v": 5, "min_v": 3, "max_v": 3.6}, "voltage_out_of_range")):
+        execution = {"mode": "simulation"}
+        for reference, expected in (({}, "station_setup"),
+                                     # One bad reading cannot tell a defect from a glitch.
+                                     ({"voltage_v": 5, "min_v": 3, "max_v": 3.6}, "unknown"),
+                                     ({"samples": [5, 5, 5, 5], "min_v": 3, "max_v": 3.6}, "dut_defect")):
             db = sqlite3.connect(":memory:")
             self.addCleanup(db.close)
-            result = process("triage", envelope("test", "triage", {"reference": reference}, "monitor"),
-                             Orchestrator(db))
+            result = process("triage", envelope("test", "triage", {"execution": execution, "reference": reference},
+                                                "monitor"), Orchestrator(db))
             self.assertEqual(result["triage"]["classification"], expected)
 
 

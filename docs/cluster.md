@@ -11,7 +11,7 @@ It does not drive physical hardware or call an LLM yet.
 | --- | --- | --- | --- |
 | Executor | Drive DUT I/O through an adapter | execute | execution evidence |
 | Monitor | Obtain independent reference measurements | measure | reference evidence |
-| Triage | Small, fast classification | classify | classification or unknown |
+| Triage | Failure classifier with confidence ([below](#failure-classifier-story-43)) | classify | category and confidence, or unknown |
 | Reasoner/Reporter | Interpret accumulated evidence and draft a report | report | reviewable report |
 
 Each process is permanently assigned one role. A separate database belongs to
@@ -183,3 +183,59 @@ fail-closed defaults and rejects every pin command. Hardware is
 {"action": "set_output", "arguments": {"pin": 3, "voltage_v": 3.0, "current_a": 0.01}}
 {"action": "read_pin", "arguments": {"pin": 3}}
 ```
+
+## Failure classifier (story 4.3)
+
+The Triage node puts each failed run in one category with a confidence
+score, so the engineer knows where to look first. Code:
+`cluster/classifier.py`; tests: `tests/test_classifier.py`.
+
+| Category | Meaning | Typical evidence |
+| --- | --- | --- |
+| `station_setup` | The station or its wiring, not the DUT | No execution or reference evidence, invalid limits, readings no circuit could produce |
+| `dut_defect` | The DUT is consistently wrong | Three or more readings all out of range, close together |
+| `intermittent` | The DUT passes sometimes and fails sometimes | Three or more readings, some in range and some out |
+| `unknown` | Not enough evidence to say | Confidence below the threshold, or two causes tied |
+
+Each piece of evidence adds weight to one or more categories and records a
+plain-language reason. Confidence is the winning category's share of all
+the weight plus a fixed amount reserved for "unknown", so thin evidence
+gives low confidence. Below the threshold (0.7) the classifier answers
+`unknown` instead of guessing, and still reports its `best_guess`. Two
+examples of deliberate `unknown`s: a single bad reading cannot tell a
+defect from a glitch, and 0 V on every sample fits both an open connection
+(station) and an output stuck low (DUT) equally.
+
+The rules are deterministic, so every answer can be explained, and each
+result records `latency_ms` against the latency budget (50 ms; well under
+1 ms in practice). **The 0.7 threshold and 50 ms budget are placeholders**
+until the team agrees them; both are constants at the top of
+`classifier.py` and can be overridden per call.
+
+`payload.triage` holds `result` (`pass`/`fail`), `classification`,
+`confidence`, `best_guess`, `scores` (each category's share), `reasons`,
+`threshold`, `latency_ms`, `latency_budget_ms` and `within_budget`. The
+Reasoner/Reporter states the category and confidence in its summary.
+
+### Simulated faults
+
+To check the classifier against a known cause, a run's payload may carry
+`simulated_fault`, which shapes the simulated monitor's five reference
+samples (limits 3.0–3.6 V). Simulation only: it has no effect once real
+reference inputs replace the simulated monitor.
+
+| `simulated_fault` | Samples | Expected classification |
+| --- | --- | --- |
+| `none` | around 3.3 V | `pass` |
+| `out_of_range` | around 4.2 V | `dut_defect` |
+| `intermittent` | three 3.3 V, two 4.4 V | `intermittent` |
+| `bad_probe` | 12 V | `station_setup` |
+| `no_signal` | 0 V | `unknown` (station or DUT, tied) |
+| `noisy` | scattered 1.9–4.4 V | `unknown` (below threshold) |
+
+```json
+{"action": "simulate_dut", "arguments": {}, "simulated_fault": "intermittent", "trace": []}
+```
+
+The web app's Cluster page has a "Simulated fault" picker, and its Triage
+tab shows each result's category, confidence, scores and reasons.

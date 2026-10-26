@@ -7,7 +7,7 @@
 # Each step narrows down a different fault: a missing device fails step 1,
 # the wrong device fails step 2, and a faulty one fails step 3.
 #
-# Field reference: see "Writing a new preset" in README.md.
+# Field reference: see "Writing a new preset" in docs/presets-and-runs.md.
 
 schema_version: 1
 id: i2c_sensor_read   # must be the file name without ".yaml"
