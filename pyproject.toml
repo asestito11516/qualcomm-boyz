@@ -16,6 +16,7 @@ requires-python = ">=3.10"
 dependencies = [
     "pydantic>=2.5,<3",   # checks data against the classes in schema.py
     "PyYAML>=6",          # reads YAML files
+    "Flask>=3,<4",        # web server for the API and the React app
 ]
 
 # Extras needed only for development, installed with: pip install -e ".[dev]"
@@ -31,10 +32,12 @@ teststation = "teststation.__main__:main"
 [tool.setuptools.packages.find]
 where = ["src"]
 
-# Non-Python files to ship inside the package. Without this the web page
-# would be left out of an installed copy.
+# Non-Python files to ship inside the package. Without this the built web app
+# (frontend/ builds into src/teststation/web/) and the trusted policy files
+# (action tiers, run states, message schema) would be left out of an
+# installed copy.
 [tool.setuptools.package-data]
-teststation = ["web/*.html"]
+teststation = ["web/*", "web/assets/*", "cluster/*.json", "run_state/*.json"]
 
 # Lets "python -m pytest" find the tests without being told where they are.
 [tool.pytest.ini_options]

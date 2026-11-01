@@ -1,9 +1,0 @@
-{
-  "simulate_dut": {"tier": 1},
-  "read_reference": {"tier": 1},
-  "classify": {"tier": 1},
-  "draft_report": {"tier": 1},
-  "set_simulated_voltage": {"tier": 2, "bounds": {"voltage_v": [0, 5]}},
-  "start_hardware": {"tier": 3},
-  "delete_data": {"tier": 3}
-}

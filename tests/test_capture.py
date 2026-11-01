@@ -3,8 +3,8 @@ import os
 
 import pytest
 
-from log_capture.agent import NodeCapture
-from log_capture.store import CaptureStore
+from teststation.capture.agent import NodeCapture
+from teststation.capture.store import CaptureStore
 
 
 NODES = ["station-1", "station-2", "station-3", "station-4"]
@@ -99,7 +99,7 @@ def test_raw_logs_per_run_and_node(tmp_path, store):
 
 
 def test_cli_dump_writes_raw_log(tmp_path, store, capfdbinary):
-    from log_capture.__main__ import main
+    from teststation.capture.__main__ import main
 
     node = NodeCapture("station-1", tmp_path, store)
     node.capture("run-1", b"\x00raw\xff\n")

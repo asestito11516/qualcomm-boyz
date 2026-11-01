@@ -4,7 +4,7 @@
 # through the device under test, so if the path is good the second pin
 # always copies the first. A stuck or broken pin shows up as a mismatch.
 #
-# Field reference: see "Writing a new preset" in README.md.
+# Field reference: see "Writing a new preset" in docs/presets-and-runs.md.
 
 # Format version. Always 1 for now.
 schema_version: 1

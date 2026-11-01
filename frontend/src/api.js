@@ -1,0 +1,54 @@
+// Talks to the Flask server (src/teststation/server.py). Every function
+// returns the decoded JSON, or throws an ApiError carrying the server's
+// message and, for refused saves, the full response body.
+
+export class ApiError extends Error {
+  constructor(message, status, body) {
+    super(message);
+    this.status = status;
+    this.body = body;
+  }
+}
+
+async function call(method, url, body) {
+  const options = { method, headers: {} };
+  if (body !== undefined) {
+    options.headers["Content-Type"] = "application/json";
+    options.body = JSON.stringify(body);
+  }
+  let response;
+  try {
+    response = await fetch(url, options);
+  } catch {
+    throw new ApiError("Cannot reach the test station server. Is \"teststation serve\" running?", 0);
+  }
+  const data = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new ApiError(data?.error || `${response.status} ${response.statusText}`, response.status, data);
+  }
+  return data;
+}
+
+export const api = {
+  presets: () => call("GET", "/api/presets"),
+  preset: (id) => call("GET", `/api/presets/${encodeURIComponent(id)}`),
+  checkPreset: (yaml, id) => call("POST", "/api/presets/check", id ? { yaml, id } : { yaml }),
+  savePreset: (id, yaml) => call("PUT", `/api/presets/${encodeURIComponent(id)}`, { yaml }),
+
+  runs: () => call("GET", "/api/runs"),
+  evaluateRun: (file) => call("POST", `/api/runs/${encodeURIComponent(file)}/evaluate`),
+  evaluateAll: () => call("POST", "/api/runs/evaluate"),
+
+  stations: () => call("GET", "/api/stations"),
+
+  cluster: () => call("GET", "/api/cluster"),
+  actions: () => call("GET", "/api/cluster/actions"),
+  nodeResults: (role) => call("GET", `/api/cluster/${encodeURIComponent(role)}/results`),
+  submit: (action, args, runId, fault) =>
+    call("POST", "/api/cluster/submit", {
+      action,
+      arguments: args,
+      ...(runId ? { run_id: runId } : {}),
+      ...(fault && fault !== "none" ? { simulated_fault: fault } : {}),
+    }),
+};

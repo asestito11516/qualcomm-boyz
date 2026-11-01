@@ -13,7 +13,7 @@ readings:
   time: '2026-10-19T09:20:47.030000+00:00'
 verdict:
   result: failed
-  evaluated_at: '2026-10-20T16:07:36.284617+00:00'
+  evaluated_at: '2026-10-25T22:41:54.066496+00:00'
   steps:
   - step: drive_high
     action: gpio_write

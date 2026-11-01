@@ -1,15 +1,21 @@
-"""Command line: validate presets, evaluate runs, or serve the web page.
+"""Command line for the whole project.
 
 Python runs this file when the package is started with "python -m
-teststation". It only reads the command and hands off to loader.py,
-runs.py or server.py; it holds no logic of its own.
+teststation". It only reads the command and hands off to the module that
+does the work; it holds no logic of its own.
 
     python -m teststation validate [FILES OR FOLDERS...]
     python -m teststation evaluate [FILES OR FOLDERS...] [--presets DIR]
-    python -m teststation serve [--presets DIR] [--runs DIR] [--host HOST] [--port PORT]
+    python -m teststation serve [--presets DIR] [--runs DIR] [--config DIR] [--host HOST] [--port PORT]
+    python -m teststation node --role ROLE [--config FILE] [--data-dir DIR] [--limits FILE]
+    python -m teststation cluster-demo
+    python -m teststation approve DATABASE MESSAGE_ID
+    python -m teststation safety-demo [--limits FILE]
+    python -m teststation capture {dump,errors} ...
 """
 
 import argparse
+import importlib
 import sys
 from pathlib import Path
 
@@ -116,11 +122,11 @@ def _evaluate(args):
 
 
 #####################################################
-# Handles the "serve" command: starts the web page and runs until
+# Handles the "serve" command: starts the web app and runs until
 # Ctrl+C.
 #
-# In:  args - the parsed command line; uses args.presets, args.host
-#             and args.port
+# In:  args - the parsed command line; uses args.presets, args.runs,
+#             args.config, args.host and args.port
 # Out: the exit code, always 0
 #
 #####################################################
@@ -129,8 +135,33 @@ def _serve(args):
     # web server code it never uses.
     from .server import serve
 
-    serve(args.presets, args.host, args.port, runs_dir=args.runs)
+    serve(args.presets, args.host, args.port, runs_dir=args.runs, config_dir=args.config)
     return 0
+
+
+# Commands that belong to another part of the project, and the module whose
+# main() runs each one. Everything after the command word is passed on, so
+# "teststation node --help" shows the node's own options.
+DELEGATED = {
+    "node": ("cluster.node", "run one UNO Q node role"),
+    "cluster-demo": ("cluster.demo", "launch four local nodes and check delivery and restarts"),
+    "approve": ("cluster.approve", "operator approval of a tier 3 action (local shell only)"),
+    "safety-demo": ("safety.demo", "interactive station safety limits demo"),
+    "capture": ("capture.__main__", "dump raw node output or show ingestion errors"),
+}
+
+
+#####################################################
+# Runs a command that lives in another module.
+#
+# In:  name - the command word, a key of DELEGATED
+#      rest - the arguments after it, given to the module's main()
+# Out: the exit code, 0 unless the module's main() returns one
+#
+#####################################################
+def _delegate(name, rest):
+    module = importlib.import_module(f".{DELEGATED[name][0]}", __package__)
+    return module.main(rest) or 0
 
 
 #####################################################
@@ -161,14 +192,27 @@ def main(argv=None):
     evaluate.add_argument("--presets", type=Path, default=Path("presets"))
     evaluate.set_defaults(func=_evaluate)
 
-    serve = sub.add_parser("serve", help="run the presets and runs web page")
+    serve = sub.add_parser("serve", help="run the web app (presets, runs, stations, cluster)")
     serve.add_argument("--presets", type=Path, default=Path("presets"))
     serve.add_argument("--runs", type=Path, default=Path("runs"))
+    serve.add_argument(
+        "--config", type=Path, default=Path("config"), help="folder with cluster.json and stations/"
+    )
     # 127.0.0.1 means "this machine only". Use 0.0.0.0 to allow other
     # machines on the network to open the page.
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8000)
     serve.set_defaults(func=_serve)
+
+    # Listed here only so "teststation --help" shows them; main() hands
+    # them to their module before this parser sees their arguments.
+    for name, (_, help_text) in DELEGATED.items():
+        sub.add_parser(name, help=help_text)
+
+    if argv is None:
+        argv = sys.argv[1:]
+    if argv and argv[0] in DELEGATED:
+        return _delegate(argv[0], argv[1:])
 
     args = parser.parse_args(argv)
     return args.func(args)
