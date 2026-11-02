@@ -2,6 +2,7 @@
 import statistics
 
 from .classifier import classify
+from .gcp_reporter import build_report
 from ..safety import SafeCommandExecutor, SafetyValidator, load_limits
 from ..safety.mock_hardware import MockHardware
 
@@ -72,7 +73,6 @@ def process(role, message, orchestrator, station=None):
     elif role == "triage":
         payload["triage"] = dispatch("classify", {}, lambda: classify(payload))
     elif role == "reasoner_reporter":
-        dispatch("draft_report", {}, lambda: None)
         triage = payload["triage"]
         if triage["classification"] == "pass":
             summary = "Simulated run passed."
@@ -89,6 +89,7 @@ def process(role, message, orchestrator, station=None):
             "evidence": ["payload.execution", "payload.reference", "payload.triage"],
             "method": "template_v1", "requires_human_review": True,
         }
+        payload["report"] = dispatch("draft_report", {}, lambda: build_report(payload, payload["report"]))
     else:
         raise ValueError("unknown role")
     return payload

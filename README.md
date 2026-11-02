@@ -160,3 +160,17 @@ These pieces are in the package, but nothing calls them yet:
 - No code turns a preset into executor commands, or the cluster's results
   into a run file. Presets name pins `D2`, `A0`, while station limits use
   numbers like `2`, so a mapping is needed when that is built.
+
+
+## UNO Q hardware-hosted runtime check (SCRUM-51)
+
+With one USB-connected UNO Q and ADB on the host:
+
+```powershell
+python scripts/uno_q_smoke.py --output data/uno-q-smoke.json
+```
+
+This runs four node processes on the board, checks delivery/restarts and
+simulated faults, and downloads evidence. It does not drive physical pins.
+See [UNO Q validation](docs/uno-q-validation.md) for results, troubleshooting
+and the optional GCP Gemini reporter (`.env.gcp.example`, `teststation gcp-check`).

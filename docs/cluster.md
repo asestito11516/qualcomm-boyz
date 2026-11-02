@@ -3,7 +3,8 @@
 Code: `src/teststation/cluster/`. Python 3.10+; the node itself uses only the
 standard library plus `teststation.safety`. Run on each UNO Q's Linux side.
 This implementation establishes the message pipeline using simulated I/O.
-It does not drive physical hardware or call an LLM yet.
+It does not drive physical hardware. The reporter optionally calls GCP Gemini
+when configured; see [UNO Q validation](uno-q-validation.md#gcp-gemini-configuration).
 
 ## Roles
 
@@ -24,8 +25,8 @@ role; Kamil Sobol's interview motivates independent node state and recovery.
 Executor and Monitor currently use explicit simulation adapters in `roles.py`.
 Replace those adapters with UNO Q Bridge RPC and real reference inputs in a
 later hardware integration task. Triage currently uses a deterministic voltage
-threshold classifier; Reasoner/Reporter uses a template. Small model and LLM
-integration remain future work. No model can enable physical outputs here.
+threshold classifier; Reasoner/Reporter uses a template. Small model integration remains future work. GCP Gemini reporting is optional
+and configured through environment variables. No model can enable physical outputs here.
 
 ## Message contract v1
 

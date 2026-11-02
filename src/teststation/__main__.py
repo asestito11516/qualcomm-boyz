@@ -19,8 +19,6 @@ import importlib
 import sys
 from pathlib import Path
 
-from .loader import PresetError, load_preset
-from .runs import RunError, record_verdict
 
 
 #####################################################
@@ -57,6 +55,8 @@ def _collect(paths, default):
 #
 #####################################################
 def _validate(args):
+    from .loader import PresetError, load_preset
+
     files = _collect(args.paths, "presets")
     if not files:
         print("no preset files found", file=sys.stderr)
@@ -90,6 +90,8 @@ def _validate(args):
 #
 #####################################################
 def _evaluate(args):
+    from .runs import RunError, record_verdict
+
     files = _collect(args.paths, "runs")
     if not files:
         print("no run files found", file=sys.stderr)
@@ -143,6 +145,7 @@ def _serve(args):
 # main() runs each one. Everything after the command word is passed on, so
 # "teststation node --help" shows the node's own options.
 DELEGATED = {
+    "gcp-check": ("cluster.gcp_reporter", "check one GCP Gemini report using environment credentials"),
     "node": ("cluster.node", "run one UNO Q node role"),
     "cluster-demo": ("cluster.demo", "launch four local nodes and check delivery and restarts"),
     "approve": ("cluster.approve", "operator approval of a tier 3 action (local shell only)"),

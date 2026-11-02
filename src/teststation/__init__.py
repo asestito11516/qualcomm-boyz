@@ -1,31 +1,18 @@
-"""The teststation package.
+"""Public preset helpers, loaded on demand so cluster nodes need only Python."""
+from importlib import import_module
 
-This file marks the folder as a Python package and picks out the names other
-code is meant to use, so callers can write
+_EXPORTS = {
+    **dict.fromkeys(('CHECKS', 'PresetError', 'check_preset', 'load_preset', 'scan_presets'), 'loader'),
+    **dict.fromkeys(('Run', 'RunError', 'judge_run', 'load_run', 'record_verdict', 'scan_runs'), 'runs'),
+    'Preset': 'schema',
+    'evaluate': 'verdict',
+}
+__all__ = list(_EXPORTS)
 
-    from teststation import load_preset
 
-without knowing which file inside the package each name lives in.
-"""
-
-from .loader import CHECKS, PresetError, check_preset, load_preset, scan_presets
-from .runs import Run, RunError, judge_run, load_run, record_verdict, scan_runs
-from .schema import Preset
-from .verdict import evaluate
-
-# The public names of the package.
-__all__ = [
-    "CHECKS",
-    "Preset",
-    "PresetError",
-    "Run",
-    "RunError",
-    "check_preset",
-    "evaluate",
-    "judge_run",
-    "load_preset",
-    "load_run",
-    "record_verdict",
-    "scan_presets",
-    "scan_runs",
-]
+def __getattr__(name):
+    if name not in _EXPORTS:
+        raise AttributeError(f'module {__name__!r} has no attribute {name!r}')
+    value = getattr(import_module('.' + _EXPORTS[name], __name__), name)
+    globals()[name] = value
+    return value
