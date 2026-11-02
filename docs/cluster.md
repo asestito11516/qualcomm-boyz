@@ -239,3 +239,73 @@ reference inputs replace the simulated monitor.
 
 The web app's Cluster page has a "Simulated fault" picker, and its Triage
 tab shows each result's category, confidence, scores and reasons.
+
+### Classifier suite scoring
+
+`teststation classifier-suite FILE --output data/classifier-results.json`
+runs a JSON list of cases and prints a results table after each suite run.
+It also saves a JSON report with the timestamp, classifier method, original
+inputs, full triage outputs, per-case correctness, and aggregate metrics.
+The output defaults to `data/classifier-results.json` and is atomically
+replaced on each successful run. Use distinct output paths to keep history.
+
+Each case has a unique `run_id`, a `payload`, and optional `ground_truth`:
+
+```json
+[
+  {
+    "run_id": "case-1",
+    "payload": {"simulated_fault": "out_of_range"},
+    "ground_truth": {"classification": "dut_defect", "source": "injected"}
+  }
+]
+```
+
+The payload supplies either a supported `simulated_fault` (using the existing
+simulation adapters), or raw `execution` and `reference` evidence in the same
+shape consumed by Triage. This command evaluates the classifier locally; it
+does not submit hardware actions or start cluster nodes. Labels are provided
+independently and are never passed to the classifier or inferred from its
+predictions. A missing label is reported as `unlabeled` and excluded from all
+accuracy and rate denominators.
+
+Ground-truth `classification` is `station_setup`, `dut_defect`,
+`intermittent`, `unknown`, or `pass`. `source` distinguishes planted faults
+(`injected`), independently verified real failures (`genuine`), and verified
+healthy cases (`control`, always labeled `pass`). Simulated faults cannot be
+marked genuine. Use the independently known cause for an injected fault even
+when the classifier is expected to abstain: `unknown` predictions count as
+misses for known causes. Label truth `unknown` only when the cause itself is
+unresolved. `best_guess` never contributes to accuracy.
+
+Tables and JSON metrics include overall and separate source groups:
+
+- Accuracy: exact classification matches / labeled cases, including controls.
+- Per-fault precision: TP / (TP + FP); recall: TP / (TP + FN).
+- Per-fault false-flag rate: FP / (FP + TN), treating each type as one versus
+  all other truth labels. The `unknown` row measures abstentions separately.
+- Overall false-flag rate: failed predictions / healthy controls. An `unknown`
+  failure on a healthy control counts as a false flag.
+
+Counts and supports accompany rates. A zero denominator is `null` in JSON and
+`N/A` in the table, rather than an apparent 0% or 100%. Genuine failures are
+never silently treated as healthy cases.
+
+The web app's **Cluster → Classifier accuracy** panel runs the same scorer
+without requiring live nodes. Click **Run classifier suite** to evaluate the
+seven demo cases: five planted faults and two healthy controls. The simulated
+open connection and unstable output have known planted causes even though the
+classifier abstains; the healthy DUT with a biased measurement demonstrates a
+false flag. These are simulated examples, not measured hardware accuracy.
+No genuine failures are fabricated. Use **Suite cases · edit JSON** to supply
+verified genuine evidence, unlabeled cases, or another labeled suite in the
+same format as the CLI. **Load demo cases** restores the supplied inputs.
+
+The panel shows a per-case table, per-type precision/recall/false-flag rates,
+and filters for injected, genuine, control, and unlabeled sources. Click
+**Record latest run as baseline** to persist the measured baseline; later
+runs preserve it until explicitly replaced. Accuracy change is compared only
+when the baseline and latest run use identical cases and labels. The report
+can also be downloaded as JSON. The latest web report and baseline survive
+refreshes and server restarts in `data/classifier-suite.json` beside the
+configured `config/` directory. CLI report files remain independent.

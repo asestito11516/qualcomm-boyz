@@ -15,6 +15,7 @@ from teststation.cluster.classifier import (
     CATEGORIES, CONFIDENCE_THRESHOLD, LATENCY_BUDGET_MS, classify,
 )
 from teststation.cluster.contract import envelope
+from teststation.cluster.evaluation import results_table, run_suite
 from teststation.cluster.orchestrator import Orchestrator
 from teststation.cluster.roles import SIMULATED_SAMPLES, process, simulated_reference_measurement
 
@@ -190,3 +191,93 @@ def test_report_states_category_and_confidence(fault, words):
     result, _ = run_role("reasoner_reporter", {"triage": triage}, "triage")
     assert words in result["report"]["summary"]
     assert result["report"]["requires_human_review"] is True
+
+
+def labeled_case(run_id, fault, classification, source="injected"):
+    return {"run_id": run_id, "payload": {"simulated_fault": fault},
+            "ground_truth": {"classification": classification, "source": source}}
+
+
+def test_suite_scores_misses_false_flags_and_sources():
+    cases = [
+        labeled_case("correct", "out_of_range", "dut_defect"),
+        labeled_case("abstention", "no_signal", "dut_defect"),
+        labeled_case("wrong-cause", "bad_probe", "dut_defect"),
+        {"run_id": "false-flag", "payload": payload([4.2] * 5),
+         "ground_truth": {"classification": "pass", "source": "control"}},
+        labeled_case("healthy", "none", "pass", "control"),
+        {"run_id": "genuine", "payload": payload([3.3, 4.4, 3.3]),
+         "ground_truth": {"classification": "intermittent", "source": "genuine"}},
+        {"run_id": "unverified", "payload": {}},
+    ]
+    original = json.dumps(cases)
+    report = run_suite(cases)
+    metrics = report["metrics"]
+    assert (metrics["scored"], metrics["unlabeled"], metrics["accuracy"]) == (6, 1, 0.5)
+    assert (metrics["false_flags"], metrics["controls"], metrics["false_flag_rate"]) == (1, 2, 0.5)
+    dut = next(row for row in metrics["per_fault"] if row["fault_type"] == "dut_defect")
+    assert (dut["tp"], dut["fp"], dut["fn"], dut["tn"]) == (1, 1, 2, 2)
+    assert dut["precision"] == 0.5
+    assert dut["recall"] == pytest.approx(1 / 3)
+    assert dut["false_flag_rate"] == pytest.approx(1 / 3)
+    assert report["by_source"]["injected"]["accuracy"] == pytest.approx(1 / 3)
+    assert report["by_source"]["genuine"]["accuracy"] == 1
+    assert report["results"][-1]["correct"] is None
+    assert json.dumps(cases) == original
+    json.dumps(report, allow_nan=False)
+    table = results_table(report)
+    assert "False-flag rate" in table and "50.0%" in table and "unverified | unlabeled" in table
+
+
+def test_suite_never_infers_ground_truth_or_calls_abstention_correct():
+    report = run_suite([
+        {"run_id": "unlabeled", "payload": {"simulated_fault": "out_of_range"}},
+        labeled_case("known-fault", "noisy", "intermittent"),
+    ])
+    assert report["metrics"]["accuracy"] == 0
+    assert report["results"][1]["triage"]["best_guess"] == "intermittent"
+    assert report["results"][1]["correct"] is False
+    assert report["by_source"]["genuine"]["accuracy"] is None
+    assert report["metrics"]["false_flag_rate"] is None
+    assert "N/A" in results_table(report)
+
+
+@pytest.mark.parametrize("cases", [
+    [], {}, [{}],
+    [labeled_case("bad", "meltdown", "dut_defect")],
+    [labeled_case("bad", "out_of_range", "typo")],
+    [labeled_case("bad", "out_of_range", "dut_defect", "genuine")],
+    [labeled_case("bad", "none", "dut_defect")],
+    [labeled_case("bad", "bad_probe", "pass", "control")],
+    [labeled_case("bad", "none", "pass", "unverified")],
+    [labeled_case("duplicate", "none", "pass", "control")] * 2,
+    [{"run_id": "leaked", "payload": {"ground_truth": "dut_defect"}}],
+    [{"run_id": "ambiguous", "payload": {"simulated_fault": "none", "reference": {}}}],
+])
+def test_suite_rejects_invalid_or_misleading_labels(cases):
+    with pytest.raises(ValueError):
+        run_suite(cases)
+
+
+def test_suite_cli_prints_and_replaces_report_after_each_run(tmp_path, capsys):
+    from teststation.__main__ import main
+
+    suite = tmp_path / "suite.json"
+    output = tmp_path / "results.json"
+    suite.write_text(json.dumps([labeled_case("first", "none", "pass", "control")]), encoding="utf-8")
+    args = ["classifier-suite", str(suite), "--output", str(output)]
+    assert main(args) == 0
+    assert json.loads(output.read_text())["metrics"]["accuracy"] == 1
+    assert "first | control | pass | pass | yes" in capsys.readouterr().out
+    suite.write_text(json.dumps([labeled_case("second", "no_signal", "dut_defect")]), encoding="utf-8")
+    assert main(args) == 0
+    report = json.loads(output.read_text())
+    assert report["metrics"]["accuracy"] == 0
+    assert [row["run_id"] for row in report["results"]] == ["second"]
+    assert "second | injected | dut_defect | unknown | no" in capsys.readouterr().out
+    suite.write_text("[]", encoding="utf-8")
+    with pytest.raises(SystemExit) as exc:
+        main(args)
+    assert exc.value.code == 1
+    assert json.loads(output.read_text()) == report
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["results.json", "suite.json"]

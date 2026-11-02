@@ -58,6 +58,7 @@ from the repository root.
 | `teststation serve` | Web app at http://127.0.0.1:8000. | [below](#web-app) |
 | `teststation node --role ROLE [--limits FILE]` | Run one node of the four-role cluster. | [cluster.md](docs/cluster.md) |
 | `teststation cluster-demo` | Start four local nodes and check delivery and restart recovery. | [cluster.md](docs/cluster.md#run-and-verify) |
+| `teststation classifier-suite FILE [--output FILE]` | Score labeled classifier cases and save a results table and metrics. | [cluster.md](docs/cluster.md#classifier-suite-scoring) |
 | `teststation approve DB MESSAGE_ID` | Operator approval for a tier 3 action. Local shell only. | [cluster.md](docs/cluster.md#action-permissions-scrum-21) |
 | `teststation safety-demo [--limits FILE]` | Interactive station safety limits demo. | [safety.md](docs/safety.md) |
 | `teststation capture dump\|errors` | Dump a node's raw output for a run, or show its ingestion errors. | [below](#log-capture) |
@@ -77,6 +78,13 @@ teststation serve            # then open http://127.0.0.1:8000
 | Runs | Filter runs by result, see each step's verdict and the out-of-range readings, and store verdicts (one run or all). |
 | Cluster | See which nodes are up, send a run to the executor (any client action, with its policy tier and bounds shown, and optionally a simulated fault), and follow what each node processed, including the triage category and confidence. |
 | Stations | Each station's safety limits. |
+
+On **Cluster**, the **Classifier accuracy** panel runs a labeled demo suite,
+shows per-fault precision, recall and false-flag rates, and separates injected
+faults from verified genuine failures. Run it, then record the result as a
+baseline for later comparison. It works with nodes offline; the suite inputs
+are editable and the report can be downloaded. See
+[classifier suite scoring](docs/cluster.md#classifier-suite-scoring).
 
 Tier 3 actions (`start_hardware`, `delete_data`) show as "awaiting approval"
 with the `teststation approve` command to run. The web app cannot approve
