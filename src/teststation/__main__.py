@@ -145,6 +145,7 @@ def _serve(args):
 # main() runs each one. Everything after the command word is passed on, so
 # "teststation node --help" shows the node's own options.
 DELEGATED = {
+    "gcp-cluster-check": ("cluster.live_check", "validate the live GCP report agent across four node processes"),
     "gcp-check": ("cluster.gcp_reporter", "check one GCP Gemini report using environment credentials"),
     "node": ("cluster.node", "run one UNO Q node role"),
     "cluster-demo": ("cluster.demo", "launch four local nodes and check delivery and restarts"),

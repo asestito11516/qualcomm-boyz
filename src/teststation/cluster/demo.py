@@ -25,7 +25,7 @@ def request(url, message=None):
 
 def wait_for(callback, timeout=None):
     if timeout is None:
-        timeout = 40 if os.environ.get("GCP_API_KEY") else 15
+        timeout = 180 if os.environ.get("GCP_API_KEY") else 15
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         try:

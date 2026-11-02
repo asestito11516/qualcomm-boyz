@@ -12,7 +12,7 @@ Environment: Debian 13.1, Linux 6.16.7, aarch64, Python 3.13.5, Arduino App CLI
 0.6.6. ADB access works. The board has neither pip nor the application's Python
 dependencies installed. The board clock reads September 9, 2025; evidence
 records host and board timestamps separately. Wi-Fi (`wlan0`) is down and
-there is no external network interface with an IP address during this test.
+there is no external network interface with an IP address during the initial offline smoke test.
 
 Evidence from the tested source commit `e6c279d`:
 [JSON report](validation/uno-q-smoke-20261102.json) and
@@ -95,15 +95,46 @@ and only replaces the report summary; policy checks and human approval remain
 in the trusted executor. A missing key keeps the original template. Invalid
 configuration, HTTP failures, timeouts, blocked/incomplete or malformed output
 keep that template with an explicit `llm_status`. Keys and raw API error bodies
-are never persisted in reports. HTTP requests time out after 15 seconds, with
-no automatic cloud retry. Node processing can retry after a crash, so a cloud
+are never persisted in reports. HTTP requests time out after 60 seconds, with
+one retry for a timeout/network failure or HTTP 429/500/502/503/504. The attempt
+count is recorded. A timed-out request may still be billed.
+Node processing can retry after a crash, so a cloud
 request could be billed again if the process dies before persisting its result.
 
-No live cloud request was made in this validation: no key is configured, and
-the board has no Internet connection. Request shape, failure behavior and
-credential handling are covered with mocked responses in automated tests.
-Provide network access and valid GCP environment variables to perform the
-live `gcp-check`; then run the Reasoner with those same variables.
+The initial smoke test had no cloud key or Internet connection. Subsequent
+live validation on November 2, 2026 used working Wi-Fi and `gemini-3.8-flash`.
+The original 1,024-token configuration reproduced `finishReason=MAX_TOKENS`
+(726 thought tokens and 294 candidate tokens). The former combined status
+`blocked_or_incomplete` obscured this cause. The client now uses an 8,192-token
+output ceiling, LOW thinking for Gemini 3, and a 1,024-token thinking budget
+for Gemini 2.5. Model selection remains explicit via `GCP_MODEL`.
+
+Reports now retain safe finish-reason, latency, token-usage and response-ID
+metadata. Token exhaustion, safety blocking, empty/incomplete responses and
+timeouts are distinct statuses. Thoughts and raw API errors are not persisted.
+The prompt explicitly distinguishes observed median voltage from a target,
+and classifier latency from DUT execution latency; generated suggestions
+still require human review.
+
+[Live board evidence](validation/uno-q-live-gcp-20261102.json) records real
+provider reports for pass, DUT defect and uncertain/noisy cases through all
+four node processes. It also verifies Reasoner restart with queued delivery,
+three completed audited report dispatches despite duplicate submissions, and
+a hardware request staying awaiting approval with no downstream execution.
+A credential-free board smoke test separately covers all four restarts,
+five simulated faults and three safety/policy guards.
+
+Repeat the live test on the board in a shell with `GCP_API_KEY` and `GCP_MODEL`
+exported (three report dispatches, at most six cloud attempts, using synthetic evidence):
+
+```sh
+PYTHONPATH=src python3 -S -m teststation gcp-cluster-check --report data/live-gcp.json
+```
+
+The command exits nonzero if any expected report uses a fallback. An optional
+`--key-file` reads a local credential file into process environment; it is not
+copied into evidence or source packages. `--model` can override `GCP_MODEL`.
+Test child processes/databases are isolated and cleaned up after completion.
 
 Physical Bridge RPC, sensor/pin verification, real independent reference
 measurements and distributing roles across four boards remain unverified.
