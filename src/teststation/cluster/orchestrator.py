@@ -3,6 +3,8 @@ import json
 import math
 from pathlib import Path
 
+from .approval_queue import ApprovalQueue
+
 
 class ApprovalRequired(PermissionError):
     pass
@@ -20,6 +22,7 @@ class Orchestrator:
                 message_id TEXT PRIMARY KEY, used INTEGER NOT NULL DEFAULT 0);
         ''')
         self.db.commit()
+        self.queue = ApprovalQueue(self.db)
 
     def record(self, message_id, action, tier, decision):
         with self.db:
@@ -48,6 +51,7 @@ class Orchestrator:
                 approved = self.db.execute(
                     'UPDATE approvals SET used=1 WHERE message_id=? AND used=0', (message_id,)).rowcount
             if not approved:
+                self.queue.enqueue(message, action, arguments, tier)
                 self.record(message_id, action, tier, 'approval_required')
                 raise ApprovalRequired('local human approval required')
         self.record(message_id, action, tier, 'authorized')

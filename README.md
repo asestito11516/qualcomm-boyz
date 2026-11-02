@@ -58,6 +58,7 @@ from the repository root.
 | `teststation serve` | Web app at http://127.0.0.1:8000. | [below](#web-app) |
 | `teststation node --role ROLE [--limits FILE]` | Run one node of the four-role cluster. | [cluster.md](docs/cluster.md) |
 | `teststation cluster-demo` | Start four local nodes and check delivery and restart recovery. | [cluster.md](docs/cluster.md#run-and-verify) |
+| `teststation approval-queue DB list\|approve\|reject\|edit` | Review queued actions; reject with a reason or edit parameters (local shell). | [cluster.md](docs/cluster.md#approval-queue-and-reject-and-route-scrum-26) |
 | `teststation approve DB MESSAGE_ID` | Operator approval for a tier 3 action. Local shell only. | [cluster.md](docs/cluster.md#action-permissions-scrum-21) |
 | `teststation safety-demo [--limits FILE]` | Interactive station safety limits demo. | [safety.md](docs/safety.md) |
 | `teststation capture dump\|errors` | Dump a node's raw output for a run, or show its ingestion errors. | [below](#log-capture) |

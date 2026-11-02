@@ -18,6 +18,18 @@
     {"properties": {"target": {"const": "executor"}, "step": {"const": "execute"}, "source": {"const": "client"}}},
     {"properties": {"target": {"const": "monitor"}, "step": {"const": "measure"}, "source": {"const": "executor"}}},
     {"properties": {"target": {"const": "triage"}, "step": {"const": "classify"}, "source": {"const": "monitor"}}},
-    {"properties": {"target": {"const": "reasoner_reporter"}, "step": {"const": "report"}, "source": {"const": "triage"}}}
+    {"properties": {"target": {"const": "reasoner_reporter"}, "step": {"const": "report"}, "source": {"const": "triage"}}},
+    {"properties": {
+      "target": {"const": "reasoner_reporter"}, "step": {"const": "report"}, "source": {"const": "executor"},
+      "payload": {"required": ["approval_rejection"], "properties": {
+        "approval_rejection": {"type": "object", "required": ["message_id", "reason", "proposed_action"],
+          "properties": {
+            "message_id": {"type": "string", "minLength": 1},
+            "reason": {"type": "string", "minLength": 1},
+            "proposed_action": {"type": "string", "minLength": 1}
+          }
+        }
+      }}
+    }}
   ]
 }
