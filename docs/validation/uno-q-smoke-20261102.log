@@ -1,0 +1,58 @@
+{
+  "execution": {
+    "dut_response": "hello from DUT",
+    "mode": "simulation"
+  },
+  "greeting": "hello",
+  "reference": {
+    "max_v": 3.6,
+    "min_v": 3.0,
+    "samples": [
+      3.29,
+      3.31,
+      3.3,
+      3.32,
+      3.28
+    ],
+    "voltage_v": 3.3
+  },
+  "trace": [
+    "executor",
+    "monitor",
+    "triage",
+    "reasoner_reporter"
+  ],
+  "triage": {
+    "best_guess": null,
+    "classification": "pass",
+    "confidence": 1.0,
+    "latency_budget_ms": 50.0,
+    "latency_ms": 0.192,
+    "method": "rule_scoring_v1",
+    "reasons": [],
+    "result": "pass",
+    "scores": {
+      "dut_defect": 0.0,
+      "intermittent": 0.0,
+      "station_setup": 0.0
+    },
+    "threshold": 0.7,
+    "within_budget": true
+  },
+  "report": {
+    "summary": "Simulated run passed.",
+    "evidence": [
+      "payload.execution",
+      "payload.reference",
+      "payload.triage"
+    ],
+    "method": "template_v1",
+    "requires_human_review": true
+  }
+}
+PASS: abrupt restart of executor, queued delivery, prior results intact
+PASS: abrupt restart of monitor, queued delivery, prior results intact
+PASS: abrupt restart of triage, queued delivery, prior results intact
+PASS: abrupt restart of reasoner_reporter, queued delivery, prior results intact
+PASS: four-node hello-world and all four restart checks
+PASS: five simulated faults and approval/unknown-action/station guards

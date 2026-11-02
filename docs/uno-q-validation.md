@@ -14,6 +14,12 @@ dependencies installed. The board clock reads September 9, 2025; evidence
 records host and board timestamps separately. Wi-Fi (`wlan0`) is down and
 there is no external network interface with an IP address during this test.
 
+Evidence from the tested source commit `e6c279d`:
+[JSON report](validation/uno-q-smoke-20261102.json) and
+[board stdout log](validation/uno-q-smoke-20261102.log). All 13 board checks
+passed; the host suite passed 242 tests and 9 subtests. The board also verified
+that `gcp-check` returns `disabled_missing_key` without making a cloud call.
+
 ## Problem found and fixed
 
 Unmodified main (`d5c2981`) fails before starting a node with
