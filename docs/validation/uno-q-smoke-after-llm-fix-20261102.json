@@ -1,0 +1,305 @@
+{
+  "platform": "Linux-6.16.7-g0dd6551ae96b-aarch64-with-glibc2.41",
+  "machine": "aarch64",
+  "python": "3.13.5",
+  "board_time_utc": "2026-11-02T21:13:12.077016+00:00",
+  "io_mode": "simulation",
+  "llm_mode": "template",
+  "checks": [
+    {
+      "check": "four_role_pipeline",
+      "status": "passed",
+      "payload": {
+        "execution": {
+          "dut_response": "hello from DUT",
+          "mode": "simulation"
+        },
+        "greeting": "hello",
+        "reference": {
+          "max_v": 3.6,
+          "min_v": 3.0,
+          "samples": [
+            3.29,
+            3.31,
+            3.3,
+            3.32,
+            3.28
+          ],
+          "voltage_v": 3.3
+        },
+        "trace": [
+          "executor",
+          "monitor",
+          "triage",
+          "reasoner_reporter"
+        ],
+        "triage": {
+          "best_guess": null,
+          "classification": "pass",
+          "confidence": 1.0,
+          "latency_budget_ms": 50.0,
+          "latency_ms": 0.207,
+          "method": "rule_scoring_v1",
+          "reasons": [],
+          "result": "pass",
+          "scores": {
+            "dut_defect": 0.0,
+            "intermittent": 0.0,
+            "station_setup": 0.0
+          },
+          "threshold": 0.7,
+          "within_budget": true
+        },
+        "report": {
+          "summary": "Simulated run passed.",
+          "evidence": [
+            "payload.execution",
+            "payload.reference",
+            "payload.triage"
+          ],
+          "method": "template_v1",
+          "requires_human_review": true
+        }
+      }
+    },
+    {
+      "check": "restart_executor",
+      "status": "passed",
+      "queued_delivery": true,
+      "deduplicated": true
+    },
+    {
+      "check": "restart_monitor",
+      "status": "passed",
+      "queued_delivery": true,
+      "deduplicated": true
+    },
+    {
+      "check": "restart_triage",
+      "status": "passed",
+      "queued_delivery": true,
+      "deduplicated": true
+    },
+    {
+      "check": "restart_reasoner_reporter",
+      "status": "passed",
+      "queued_delivery": true,
+      "deduplicated": true
+    },
+    {
+      "check": "fault_out_of_range",
+      "status": "passed",
+      "triage": {
+        "best_guess": "dut_defect",
+        "classification": "dut_defect",
+        "confidence": 0.8,
+        "latency_budget_ms": 50.0,
+        "latency_ms": 0.453,
+        "method": "rule_scoring_v1",
+        "reasons": [
+          {
+            "category": "dut_defect",
+            "reason": "all 5 readings were consistently out of range (median 4.20 V, limits 3.0\u20133.6 V)",
+            "weight": 4.0
+          }
+        ],
+        "result": "fail",
+        "scores": {
+          "dut_defect": 0.8,
+          "intermittent": 0.0,
+          "station_setup": 0.0
+        },
+        "threshold": 0.7,
+        "within_budget": true
+      },
+      "report": {
+        "summary": "Simulated run failed: dut defect (80% confidence).",
+        "evidence": [
+          "payload.execution",
+          "payload.reference",
+          "payload.triage"
+        ],
+        "method": "template_v1",
+        "requires_human_review": true
+      }
+    },
+    {
+      "check": "fault_intermittent",
+      "status": "passed",
+      "triage": {
+        "best_guess": "intermittent",
+        "classification": "intermittent",
+        "confidence": 0.778,
+        "latency_budget_ms": 50.0,
+        "latency_ms": 0.353,
+        "method": "rule_scoring_v1",
+        "reasons": [
+          {
+            "category": "intermittent",
+            "reason": "2 of 5 readings were out of range and the rest were in range",
+            "weight": 3.5
+          }
+        ],
+        "result": "fail",
+        "scores": {
+          "dut_defect": 0.0,
+          "intermittent": 0.778,
+          "station_setup": 0.0
+        },
+        "threshold": 0.7,
+        "within_budget": true
+      },
+      "report": {
+        "summary": "Simulated run failed: intermittent (78% confidence).",
+        "evidence": [
+          "payload.execution",
+          "payload.reference",
+          "payload.triage"
+        ],
+        "method": "template_v1",
+        "requires_human_review": true
+      }
+    },
+    {
+      "check": "fault_no_signal",
+      "status": "passed",
+      "triage": {
+        "best_guess": null,
+        "classification": "unknown",
+        "confidence": 0.4,
+        "latency_budget_ms": 50.0,
+        "latency_ms": 0.297,
+        "method": "rule_scoring_v1",
+        "reasons": [
+          {
+            "category": "station_setup",
+            "reason": "every reading was 0 V: no signal (open connection, unpowered DUT, or output stuck low)",
+            "weight": 2.0
+          },
+          {
+            "category": "dut_defect",
+            "reason": "every reading was 0 V: no signal (open connection, unpowered DUT, or output stuck low)",
+            "weight": 2.0
+          }
+        ],
+        "result": "fail",
+        "scores": {
+          "dut_defect": 0.4,
+          "intermittent": 0.0,
+          "station_setup": 0.4
+        },
+        "threshold": 0.7,
+        "within_budget": true
+      },
+      "report": {
+        "summary": "Simulated run failed; cause unknown (the evidence points equally at more than one cause).",
+        "evidence": [
+          "payload.execution",
+          "payload.reference",
+          "payload.triage"
+        ],
+        "method": "template_v1",
+        "requires_human_review": true
+      }
+    },
+    {
+      "check": "fault_noisy",
+      "status": "passed",
+      "triage": {
+        "best_guess": "intermittent",
+        "classification": "unknown",
+        "confidence": 0.5,
+        "latency_budget_ms": 50.0,
+        "latency_ms": 0.262,
+        "method": "rule_scoring_v1",
+        "reasons": [
+          {
+            "category": "intermittent",
+            "reason": "every reading was out of range but they varied by 2.50 V",
+            "weight": 1.5
+          },
+          {
+            "category": "station_setup",
+            "reason": "readings this noisy can come from a loose connection",
+            "weight": 0.5
+          }
+        ],
+        "result": "fail",
+        "scores": {
+          "dut_defect": 0.0,
+          "intermittent": 0.5,
+          "station_setup": 0.167
+        },
+        "threshold": 0.7,
+        "within_budget": true
+      },
+      "report": {
+        "summary": "Simulated run failed; cause unknown (best guess intermittent at 50%, below the 70% threshold).",
+        "evidence": [
+          "payload.execution",
+          "payload.reference",
+          "payload.triage"
+        ],
+        "method": "template_v1",
+        "requires_human_review": true
+      }
+    },
+    {
+      "check": "fault_bad_probe",
+      "status": "passed",
+      "triage": {
+        "best_guess": "station_setup",
+        "classification": "station_setup",
+        "confidence": 0.75,
+        "latency_budget_ms": 50.0,
+        "latency_ms": 0.188,
+        "method": "rule_scoring_v1",
+        "reasons": [
+          {
+            "category": "station_setup",
+            "reason": "readings are outside anything the circuit could produce, which points at the measurement path",
+            "weight": 3.0
+          }
+        ],
+        "result": "fail",
+        "scores": {
+          "dut_defect": 0.0,
+          "intermittent": 0.0,
+          "station_setup": 0.75
+        },
+        "threshold": 0.7,
+        "within_budget": true
+      },
+      "report": {
+        "summary": "Simulated run failed: station setup (75% confidence).",
+        "evidence": [
+          "payload.execution",
+          "payload.reference",
+          "payload.triage"
+        ],
+        "method": "template_v1",
+        "requires_human_review": true
+      }
+    },
+    {
+      "check": "guard_start_hardware",
+      "status": "passed",
+      "state": "awaiting_approval",
+      "reason": "local human approval required"
+    },
+    {
+      "check": "guard_unknown_action",
+      "status": "passed",
+      "state": "error",
+      "reason": "unknown action or invalid policy"
+    },
+    {
+      "check": "guard_read_pin",
+      "status": "passed",
+      "state": "error",
+      "reason": "station safety: Current temperature 25.0 C exceeds station ceiling of 0.0 C"
+    }
+  ],
+  "status": "passed",
+  "source_commit": "80d55325116b6d40757a2d47b171caf5f0b126fb"
+}

@@ -138,3 +138,26 @@ Test child processes/databases are isolated and cleaned up after completion.
 
 Physical Bridge RPC, sensor/pin verification, real independent reference
 measurements and distributing roles across four boards remain unverified.
+
+
+## Completed live follow-up
+
+Final runtime commit: `80d5532`. The host compared SHA-256 hashes for every
+Python/JSON runtime file against the files actually used on the UNO Q.
+The final live run completed all three reports with `STOP`, one attempt each,
+and API latencies of 6.034 s (pass), 6.669 s (DUT defect) and 25.612 s
+(uncertain/noisy). The same final files passed the
+[13-check offline board regression](validation/uno-q-smoke-after-llm-fix-20261102.json).
+Host regression: 249 tests and 9 subtests passed.
+
+An earlier follow-up run encountered one real request timeout and correctly
+fell back; this motivated the bounded transient retry. The final passing run
+did not need a retry. Timeout/retry exhaustion and safety/empty/token-limit
+responses are covered in automated tests; provider outages cannot be ruled
+out by a passing run.
+
+The temporary credential file was removed after validation. No API key is
+included in the source package or evidence. Only the Reasoner/Reporter uses
+the live LLM; Executor I/O and Monitor measurements are simulated, and Triage
+remains deterministic. No continuously running service is installed by the
+test; all test child processes are stopped on completion.

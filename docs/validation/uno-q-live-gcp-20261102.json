@@ -1,0 +1,168 @@
+{
+  "board_time_utc": "2026-11-02T21:11:47.853904+00:00",
+  "machine": "aarch64",
+  "python": "3.13.5",
+  "io_mode": "simulation",
+  "llm_mode": "live_gcp_vertex",
+  "model": "gemini-3.8-flash",
+  "status": "passed",
+  "checks": [
+    {
+      "check": "live_none",
+      "state": "done",
+      "expected_classification": "pass",
+      "actual_classification": "pass",
+      "trace": [
+        "executor",
+        "monitor",
+        "triage",
+        "reasoner_reporter"
+      ],
+      "elapsed_ms": 6783,
+      "report": {
+        "summary": "### Lab Test Report\n\n**Observations**\n* **Execution Mode:** Simulation. All measurements are simulated.\n* **DUT Response:** \"hello from DUT\"\n* **Voltage Data:** Observed sample values are [3.29, 3.31, 3.30, 3.32, 3.28] V. The observed sample median (`reference.voltage_v`) is 3.3 V, which falls within the allowed bounds of 3.0 V (`min_v`) to 3.6 V (`max_v`).\n* **Triage Assessment:** Triage result is \"pass\" via `rule_scoring_v1`. Classification latency is 0.221 ms (within the 50.0 ms budget). Confidence is recorded as 1.0.\n\n**Uncertainty**\n* Results derive from simulated data rather than physical hardware.\n* Voltage values are limited to five samples; the median reflects this sample set rather than a baseline.\n* The 1.0 confidence score represents an internal heuristic score, not a calibrated probability.\n* Classification latency applies strictly to the triage evaluation, not the DUT execution latency.\n\n**Suggested Human Checks**\n* Review whether physical hardware testing is required to validate the simulated findings.\n* Verify the raw voltage sample distribution against station requirements.\n* Confirm that the classification method and heuristic scoring align with current test criteria.",
+        "evidence": [
+          "payload.execution",
+          "payload.reference",
+          "payload.triage"
+        ],
+        "method": "gcp_vertex_gemini",
+        "requires_human_review": true,
+        "llm_latency_ms": 6034,
+        "llm_usage": {
+          "promptTokenCount": 339,
+          "candidatesTokenCount": 298,
+          "totalTokenCount": 637
+        },
+        "llm_response_id": "l_zoavWBEZ2ww8cPybTP-Qo",
+        "llm_attempts": 1,
+        "llm_finish_reason": "STOP",
+        "llm_provider": "gcp_vertex",
+        "llm_model": "gemini-3.8-flash",
+        "llm_status": "completed"
+      },
+      "reasoner_restarted_with_queued_delivery": false
+    },
+    {
+      "check": "live_out_of_range",
+      "state": "done",
+      "expected_classification": "dut_defect",
+      "actual_classification": "dut_defect",
+      "trace": [
+        "executor",
+        "monitor",
+        "triage",
+        "reasoner_reporter"
+      ],
+      "elapsed_ms": 7779,
+      "report": {
+        "summary": "### Lab Test Report\n\n**Observations:**\n* **Execution Mode:** All measurements are simulated (`mode: \"simulation\"`). The DUT responded with `\"hello from DUT\"`.\n* **Voltage Data:** Allowed bounds are 3.0 V (`min_v`) to 3.6 V (`max_v`). The observed sample median (`reference.voltage_v`) is 4.2 V, derived from samples: [4.21, 4.19, 4.2, 4.22, 4.18] V. All samples exceed the allowed range.\n* **Triage Assessment:** Automated classification yielded \"dut_defect\" with a result of \"fail\" using method `rule_scoring_v1`. \n* **Timing & Confidence:** Triage classification latency was 0.252 ms (budget: 50.0 ms; DUT execution latency not measured). The reported confidence of 0.8 is a heuristic score, not a calibrated probability.\n\n**Uncertainty:**\n* Data originates entirely from simulation, not physical hardware.\n* Sample size is limited to 5 readings.\n* The triage confidence metric reflects rule weighting rather than a true statistical likelihood.\n\n**Suggested Human Checks:**\n* Review the simulation parameters and environment configuration.\n* Inspect physical test setup and DUT power rails.\n* Manually verify the out-of-bounds voltage readings and validation rules.",
+        "evidence": [
+          "payload.execution",
+          "payload.reference",
+          "payload.triage"
+        ],
+        "method": "gcp_vertex_gemini",
+        "requires_human_review": true,
+        "llm_latency_ms": 6669,
+        "llm_usage": {
+          "promptTokenCount": 397,
+          "candidatesTokenCount": 300,
+          "totalTokenCount": 697
+        },
+        "llm_response_id": "nvzoapXRINC9w8cP2vPp-QQ",
+        "llm_attempts": 1,
+        "llm_finish_reason": "STOP",
+        "llm_provider": "gcp_vertex",
+        "llm_model": "gemini-3.8-flash",
+        "llm_status": "completed"
+      },
+      "reasoner_restarted_with_queued_delivery": true
+    },
+    {
+      "check": "live_noisy",
+      "state": "done",
+      "expected_classification": "unknown",
+      "actual_classification": "unknown",
+      "trace": [
+        "executor",
+        "monitor",
+        "triage",
+        "reasoner_reporter"
+      ],
+      "elapsed_ms": 26283,
+      "report": {
+        "summary": "### Lab Test Report\n\n**Observations**\n* **Execution:** Test ran in simulation mode; all measurements are simulated. DUT response was \"hello from DUT\".\n* **Voltage Data:** Allowed bounds are 3.0 V (`min_v`) to 3.6 V (`max_v`). Observed sample readings were [2.1, 4.4, 2.5, 4.0, 1.9] V, yielding an observed sample median of 2.5 V (`voltage_v`). Every individual reading fell outside the allowed bounds.\n* **Triage Analysis:** Triage evaluated to \"fail\" with classification \"unknown\" and best guess \"intermittent\". Classification latency was 0.387 ms (within the 50.0 ms budget). \n\n**Uncertainty**\nThe confidence value of 0.5 is a heuristic rule score, not a calibrated probability. It fell below the 0.7 decision threshold, leaving the root category uncertain. Significant dispersion across the simulated readings (spanning 1.9 V to 4.4 V) prevents a definitive automated diagnosis.\n\n**Suggested Human Checks**\n* Review the simulated voltage signal profile across all 5 sample points.\n* Verify test station setup for potential fixture instability, noise, or loose connections.\n* Validate automated triage scoring logic against intermittent failure criteria.",
+        "evidence": [
+          "payload.execution",
+          "payload.reference",
+          "payload.triage"
+        ],
+        "method": "gcp_vertex_gemini",
+        "requires_human_review": true,
+        "llm_latency_ms": 25612,
+        "llm_usage": {
+          "promptTokenCount": 405,
+          "candidatesTokenCount": 285,
+          "totalTokenCount": 690
+        },
+        "llm_response_id": "pfzoarKBJPqryOgP1dCW4AU",
+        "llm_attempts": 1,
+        "llm_finish_reason": "STOP",
+        "llm_provider": "gcp_vertex",
+        "llm_model": "gemini-3.8-flash",
+        "llm_status": "completed"
+      },
+      "reasoner_restarted_with_queued_delivery": false
+    },
+    {
+      "check": "deduplicated_cloud_report_dispatch",
+      "completed_dispatches": 3
+    },
+    {
+      "check": "hardware_approval_guard",
+      "state": "awaiting_approval",
+      "downstream_reports": 3
+    }
+  ],
+  "source_commit": "80d55325116b6d40757a2d47b171caf5f0b126fb",
+  "host_collected_utc": "2026-11-02T21:13:36.217978+00:00",
+  "runtime_sha256": {
+    "src/teststation/__main__.py": "e5f6175d9ae19a410b0e84ae67f3428e491acbceba9515d538eaf98529b5d8c6",
+    "src/teststation/__init__.py": "9016c1abe8bc399918abcf07eddacb4773bf47a71d3e877f24db00e797db2091",
+    "src/teststation/runs.py": "105fd21d68bbd58fd798df65a0aaadffb22b85851f00e364f52df9e3561500fd",
+    "src/teststation/server.py": "4856cf74c7829311cd1b9629f8b011eb84a7642cc4126c2bfc136e12216df21b",
+    "src/teststation/verdict.py": "798bedeadfeca1601b5e3071eece24da3307eb6d4638a83d7e1e9041e121451a",
+    "src/teststation/loader.py": "427d2ba7fa03bc9e5144643d70e743fc697515e14986ad75e3e7274a655c11b3",
+    "src/teststation/schema.py": "bccd154ae485c09a06b98a63cbe8015ca6f824b39489332da5d3913903296a8b",
+    "src/teststation/run_state/states.json": "fb5e942cdf3172d87114899ca83eb63d9190025b68c320e64d1b5d84bb1eb51e",
+    "src/teststation/run_state/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "src/teststation/run_state/machine.py": "d3f64168f737360c1b695ebe540ef44954f449b9964756004eb1042eb0a6ae67",
+    "src/teststation/cluster/classifier.py": "ffd244256b82e72c2795d8c996a65642201c5c4c45b259b07ca10df1f11c56cb",
+    "src/teststation/cluster/live_check.py": "d0a510f2bbcc307228da308b82efb0dabe5f3ff58ee907ca4d8fa4bc27d67b17",
+    "src/teststation/cluster/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "src/teststation/cluster/gcp_reporter.py": "f0c08b62132dcc017bf7f83962524249ec3e7afedb6e3470e15c343f53e8f517",
+    "src/teststation/cluster/action_policy.json": "ead73d3655887b3fe62d7f3826e14c7c27814043d83f23ad7b4dc1754cd66f89",
+    "src/teststation/cluster/orchestrator.py": "7f115695829a010213ec4e15be74586a269f511f7e213d6a28c98fb764048a30",
+    "src/teststation/cluster/message.schema.json": "33c9340e9d206320842e1ec72852fbb2a8e86a56f8491cfa921a5fef57073406",
+    "src/teststation/cluster/node.py": "3b085b248b735d99d93a4d80f32728feb9b43f62360a2bf9514c9fceae5ae02b",
+    "src/teststation/cluster/demo.py": "ac49dac788d64c3d101b17607c23d8d141bb92e201cc8997ada2446c8e8dffa7",
+    "src/teststation/cluster/contract.py": "adbfc6c396e40a348c3698682daca24d4b2f89e62015256217f087d306f0f65d",
+    "src/teststation/cluster/approve.py": "7b47c3438c0e7117b25f082169ed386d759a5734252b0ee5b6059adf668ad83e",
+    "src/teststation/cluster/roles.py": "8abf8ca9ce059bc9ac5e1693df6d1023a90cf52776b3ba066a632849e1b9800b",
+    "src/teststation/safety/limits.py": "e404a25f8e1e8991fbb64fe518896f32da882e5f816af0c36905fb3342a4aa74",
+    "src/teststation/safety/executor.py": "cbbb28698bce270dc571f34a95527fc7fa6201ce2940aa888f221d0473e8de63",
+    "src/teststation/safety/__init__.py": "fa8b84ad2532753b1c9bfb37063ace7a12be182875c416d8dd233edaa9ce1e6c",
+    "src/teststation/safety/validator.py": "6e119449f5294f10f65be910fc6508b80562633370d11d6f3191eda1bef8b707",
+    "src/teststation/safety/demo.py": "ef51050b01038e55e37e4de952ba0f973d7308bce4844d0066d15e72308b7edc",
+    "src/teststation/safety/logging_config.py": "ae21f2b31e06d3ddc643a9f19d71c55e18ba246a720651fca3520f1bb23bdf32",
+    "src/teststation/safety/mock_hardware.py": "e7f4503a7a6b5c27520b48a45dc796b1b1e40553f482daa4c8314d89472ba5b0",
+    "src/teststation/capture/agent.py": "48c34b22e6d616bc355c5eb157aab76f1674bc628113c22600c019a9b73901f1",
+    "src/teststation/capture/__main__.py": "0a0c274234e6ccec2988b28927d736bc1c081c318597ea7a6a1482394fc83b13",
+    "src/teststation/capture/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "src/teststation/capture/parsers.py": "08a8de4d1fb17dde168c7ad4a672655cdb85bbe6a63ed35bb33f15fefa6be51e",
+    "src/teststation/capture/store.py": "40130d2350b345aecef9885e00c4bdc9969602ec513d53f4f668a760cd2a12a6",
+    "src/teststation/capture/normalize.py": "431e3e5ebb237e854aac7e6647c99eca029947f7ae90e1d7e32662eb04e5245e"
+  },
+  "source_verified_against_board": true
+}
