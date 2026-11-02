@@ -20,7 +20,15 @@ def validate(message):
     if message["target"] not in ROLES or message["step"] != STEPS[ROLES.index(message["target"])]:
         raise ValueError("step does not match target role")
     index = ROLES.index(message["target"])
-    if message["source"] != ("client" if index == 0 else ROLES[index - 1]):
+    rejection_route = (message["target"] == "reasoner_reporter" and message["source"] == "executor"
+                       and isinstance(message["payload"], dict)
+                       and isinstance(message["payload"].get("approval_rejection"), dict))
+    if rejection_route:
+        rejection = message['payload']['approval_rejection']
+        if any(not isinstance(rejection.get(key), str) or not rejection[key].strip()
+               for key in ('message_id', 'reason', 'proposed_action')):
+            raise ValueError('invalid approval rejection')
+    if not rejection_route and message["source"] != ("client" if index == 0 else ROLES[index - 1]):
         raise ValueError("source does not match role pipeline")
     if not isinstance(message["payload"], dict):
         raise ValueError("payload must be an object")

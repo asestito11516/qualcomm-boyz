@@ -161,3 +161,38 @@ included in the source package or evidence. Only the Reasoner/Reporter uses
 the live LLM; Executor I/O and Monitor measurements are simulated, and Triage
 remains deterministic. No continuously running service is installed by the
 test; all test child processes are stopped on completion.
+
+
+## SCRUM-26 merged approval queue validation
+
+`feature/scrum-26` is merged into `feature/scrum-51`. Both local operator
+approval commands and GCP commands are preserved. Normal triage results retain
+the GCP report-generation dispatch. Rejection feedback takes the explicit
+replanning path and preserves the exact reason without requiring a cloud call;
+a cloud outage cannot hide a rejection. Both paths retain one audited report
+dispatch. Merge-boundary tests explicitly verify these behaviors.
+
+The combined code passed 257 host tests and 9 subtests, plus these real UNO Q
+checks on November 2, 2026:
+
+- [13-check four-role regression](validation/uno-q-smoke-approval-merged-20261102.json).
+- [8-check approval integration](validation/uno-q-approval-merged-20261102.json):
+  metadata, nonblank rejection reason, edited parameters surviving restart,
+  offline Reasoner outbox retry, full feedback/reason delivery, deduplicated
+  rejection and terminal decision enforcement, single-use operator approval,
+  and no HTTP approval endpoint.
+
+Repeat the approval check on the board:
+
+```sh
+PYTHONPATH=src python3 -S -m teststation approval-cluster-check --report data/approval-merged.json
+```
+
+The approval check launches isolated executor and Reasoner processes and makes
+operator decisions through the local CLI against SQLite. Approval authorizes
+one adapter dispatch; `start_hardware` deliberately ends with `no adapter
+installed` because there is no physical adapter. This verifies the permission
+boundary, not a successful hardware action. All temporary child processes are
+stopped at the end. No live GCP request was made during this merge validation;
+the prior live evidence remains above, and automated tests verify that the
+merged normal report path still calls the GCP reporter.

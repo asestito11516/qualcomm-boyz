@@ -145,8 +145,10 @@ def _serve(args):
 # main() runs each one. Everything after the command word is passed on, so
 # "teststation node --help" shows the node's own options.
 DELEGATED = {
+    "approval-cluster-check": ("cluster.approval_check", "validate operator decisions and reject routing across node processes"),
     "gcp-cluster-check": ("cluster.live_check", "validate the live GCP report agent across four node processes"),
     "gcp-check": ("cluster.gcp_reporter", "check one GCP Gemini report using environment credentials"),
+    "approval-queue": ("cluster.approval_queue", "list, approve, reject or edit queued actions (local shell only)"),
     "node": ("cluster.node", "run one UNO Q node role"),
     "cluster-demo": ("cluster.demo", "launch four local nodes and check delivery and restarts"),
     "approve": ("cluster.approve", "operator approval of a tier 3 action (local shell only)"),

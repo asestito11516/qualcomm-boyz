@@ -43,6 +43,13 @@ class Node:
             self.db.execute("INSERT INTO metadata VALUES (?)", (role,))
         self.db.commit()
         self.orchestrator = Orchestrator(self.db)
+        # Upgrade pending items created before the queue metadata existed.
+        for (body,) in self.db.execute("SELECT body FROM inbox WHERE state='awaiting_approval'").fetchall():
+            message = json.loads(body)
+            action = message['payload'].get('action')
+            rule = self.orchestrator.policy.get(action, {})
+            if rule.get('tier') == 3:
+                self.orchestrator.queue.enqueue(message, action, message['payload'].get('arguments', {}), 3)
 
     def receive(self, message):
         validate(message)
@@ -65,7 +72,7 @@ class Node:
         with self.lock:
             pending = self.db.execute("SELECT id,body FROM inbox WHERE state='pending'").fetchall()
         for message_id, body in pending:
-            message = json.loads(body)
+            message = self.orchestrator.queue.apply_parameters(json.loads(body))
             try:
                 payload = process(self.role, message, self.orchestrator, self.station)
                 outgoing = None

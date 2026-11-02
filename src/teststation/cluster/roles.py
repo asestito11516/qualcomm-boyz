@@ -73,6 +73,13 @@ def process(role, message, orchestrator, station=None):
     elif role == "triage":
         payload["triage"] = dispatch("classify", {}, lambda: classify(payload))
     elif role == "reasoner_reporter":
+        if "approval_rejection" in payload:
+            rejection = payload["approval_rejection"]
+            payload["report"] = {"summary": "Action rejected: " + rejection["reason"],
+                                 "requires_human_review": True, "requires_replanning": True,
+                                 "rejected_message_id": rejection["message_id"]}
+            dispatch("draft_report", {}, lambda: None)
+            return payload
         triage = payload["triage"]
         if triage["classification"] == "pass":
             summary = "Simulated run passed."

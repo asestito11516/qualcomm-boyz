@@ -240,3 +240,42 @@ reference inputs replace the simulated monitor.
 
 The web app's Cluster page has a "Simulated fault" picker, and its Triage
 tab shows each result's category, confidence, scores and reasons.
+
+
+## Approval queue and reject-and-route (SCRUM-26)
+
+Tier 3 requests become durable queue items before any adapter executes. Each
+item contains the proposed action, parameters, rationale, evidence links, risk
+tier, status and decision timestamps. Send `rationale` and `evidence_links`
+in the executor payload; older callers receive a policy rationale and an empty
+link list. The policy determines the risk tier, never the request.
+
+Local operator commands (use the executor database):
+
+```bash
+teststation approval-queue data/nodes/executor.sqlite3 list
+teststation approval-queue data/nodes/executor.sqlite3 edit MESSAGE_ID --parameters '{"duration": 5}'
+teststation approval-queue data/nodes/executor.sqlite3 approve MESSAGE_ID
+teststation approval-queue data/nodes/executor.sqlite3 reject MESSAGE_ID --reason "Check the probe first"
+```
+
+`list` includes pending and decided items so rejections remain visible.
+`edit` replaces the parameters but leaves the item awaiting a separate approval;
+the original received envelope stays immutable for duplicate detection. Approve
+freezes those parameters and authorizes one dispatch, still subject to station
+safety limits and installed adapters. `teststation approve` remains an interactive
+alias. Neither editing nor listing executes an action. Decisions and edits are
+recorded in the action audit. Only pending items can be decided or edited.
+
+Reject requires nonblank text and atomically marks the item rejected and writes
+an `approval_rejection` message to the durable outbox. The executor sends this
+directly to `reasoner_reporter` with the original message/run IDs, action, edited
+parameters, rationale, evidence, risk tier and rejection reason. Delivery retries
+until acknowledged; duplicate delivery is idempotent. The Reasoner retains that
+feedback and produces a report marked `requires_replanning`, without executing
+or automatically resubmitting the rejected proposal. Its current implementation
+is a template reporter, so generating a revised plan remains future work.
+
+These commands require trusted local shell/database access. There are no HTTP
+write endpoints for queue decisions, since the node HTTP service has no operator
+authentication. Existing awaiting items are loaded into the queue on restart.

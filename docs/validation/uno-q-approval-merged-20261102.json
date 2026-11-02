@@ -1,0 +1,80 @@
+{
+  "status": "passed",
+  "machine": "aarch64",
+  "board_time_utc": "2026-11-02T21:19:28.686597+00:00",
+  "io_mode": "no_physical_adapter",
+  "checks": [
+    {
+      "check": "queue_metadata_and_explicit_wait",
+      "status": "passed",
+      "item": {
+        "message_id": "a68f8688-2403-4c32-b85d-53d040605eed",
+        "proposal": "start_hardware",
+        "parameters": {
+          "duration": 10
+        },
+        "rationale": "Verify DUT after probe review",
+        "evidence": [
+          "runs/synthetic-failure.yaml"
+        ],
+        "risk_tier": 3,
+        "status": "pending",
+        "reason": null,
+        "created_at": "2026-11-02 21:19:30",
+        "decided_at": null
+      }
+    },
+    {
+      "check": "blank_rejection_reason_blocked",
+      "status": "passed"
+    },
+    {
+      "check": "edited_parameters_preserved_after_restart",
+      "status": "passed"
+    },
+    {
+      "check": "rejection_queued_while_reasoner_offline",
+      "status": "passed"
+    },
+    {
+      "check": "reasoner_receives_reason_and_edited_proposal",
+      "status": "passed",
+      "feedback": {
+        "evidence_links": [
+          "runs/synthetic-failure.yaml"
+        ],
+        "message_id": "a68f8688-2403-4c32-b85d-53d040605eed",
+        "parameters": {
+          "duration": 5
+        },
+        "proposed_action": "start_hardware",
+        "rationale": "Verify DUT after probe review",
+        "reason": "Inspect probe before retry",
+        "risk_tier": 3
+      },
+      "report": {
+        "summary": "Action rejected: Inspect probe before retry",
+        "requires_human_review": true,
+        "requires_replanning": true,
+        "rejected_message_id": "a68f8688-2403-4c32-b85d-53d040605eed"
+      }
+    },
+    {
+      "check": "rejection_duplicate_deduplicated_and_cannot_be_approved",
+      "status": "passed"
+    },
+    {
+      "check": "approval_single_use_adapter_boundary",
+      "status": "passed",
+      "parameters": {
+        "duration": 2
+      },
+      "result": "no adapter installed for action: start_hardware",
+      "physical_execution": false
+    },
+    {
+      "check": "http_approval_not_exposed",
+      "status": "passed"
+    }
+  ]
+}
