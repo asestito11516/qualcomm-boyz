@@ -1,11 +1,16 @@
-// The four-node cluster: which nodes are up, a form to send a run to the
-// executor, and what each node has processed. Tier 3 actions are shown
+// The four-node cluster: which nodes are up, the station's health check,
+// a form to send a run to the executor, and what each node has processed.
+// A run is only sent when the station passes its health check; otherwise
+// it is blocked with the reason, tagged station/setup. Tier 3 actions are shown
 // waiting for approval with the shell command to approve them; the
 // browser cannot approve anything (see docs/cluster.md).
 import { useEffect, useMemo, useState } from "react";
 
 import { api } from "../api.js";
-import { Badge, Callout, Card, CommandLine, ErrorBox, Spinner } from "../components.jsx";
+import {
+  Badge, Callout, Card, CommandLine, ErrorBox, HealthChecks, Icon, NodePipeline, PageHeader, ROLE_LABEL, Spinner,
+  TagBadge, humanize,
+} from "../components.jsx";
 import { useApi } from "../useApi.js";
 
 // Actions other roles run on their own; a client cannot ask for them.
@@ -14,10 +19,10 @@ const INTERNAL = new Set(["read_reference", "classify", "draft_report"]);
 // Starting arguments for actions whose policy has no bounds to build them from.
 const TEMPLATES = { read_pin: { pin: 3 } };
 
-const TIER_TEXT = {
-  1: "Tier 1 · runs automatically",
-  2: "Tier 2 · runs automatically within the bounds",
-  3: "Tier 3 · waits for a local operator approval",
+const TIER = {
+  1: ["good", "Runs straight away."],
+  2: ["info", "Runs straight away, within the bounds below."],
+  3: ["warn", "Waits until an operator approves it on the executor's machine."],
 };
 
 // The triage classifier's answers (src/teststation/cluster/classifier.py).
@@ -38,11 +43,13 @@ const FAULT_LABEL = {
   bad_probe: "Bad probe (12 V)",
 };
 
-const ROLE_LABEL = {
-  executor: "Executor",
-  monitor: "Monitor",
-  triage: "Triage",
-  reasoner_reporter: "Reasoner / Reporter",
+// Station faults the nodes' self-tests can simulate (cluster/roles.py).
+const STATION_FAULT_LABEL = {
+  none: "None",
+  sensor_silent: "Reference probe silent",
+  reference_drift: "Reference drifted (2.7 V)",
+  bad_probe: "Bad probe (12 V)",
+  overheated: "Station overheated (75 °C)",
 };
 
 function startingArguments(action, rule) {
@@ -52,28 +59,19 @@ function startingArguments(action, rule) {
   return TEMPLATES[action] ?? {};
 }
 
-function Nodes({ cluster }) {
-  const nodes = cluster.nodes;
+function StationHealth() {
+  const health = useApi(() => api.health(), { interval: 5000 });
   return (
-    <div className="pipeline">
-      {nodes.map((n, i) => (
-        <div key={n.role} className="pipeline-step">
-          <div className={`node ${n.online ? "up" : "down"}`}>
-            <span className={`dot ${n.online ? "up" : "down"}`} aria-hidden="true" />
-            <div>
-              <div className="node-name">{ROLE_LABEL[n.role] ?? n.role}</div>
-              <div className="muted small mono">{n.url}</div>
-            </div>
-            <Badge status={n.online ? "online" : "offline"}>{n.online ? "online" : "offline"}</Badge>
-          </div>
-          {i < nodes.length - 1 && <span className="arrow" aria-hidden="true">→</span>}
-        </div>
-      ))}
-    </div>
+    <Card icon="shield" title="Station health"
+      subtitle="Checked before every run. An unhealthy station blocks the run, so a setup problem is never blamed on the device."
+      actions={<button type="button" className="button small" onClick={health.reload}><Icon name="refresh" size={14} />Check now</button>}>
+      <ErrorBox error={health.error} />
+      {health.data ? <HealthChecks health={health.data} /> : <Spinner />}
+    </Card>
   );
 }
 
-function SubmitForm({ policy, faults, executorOnline, onSubmitted }) {
+function SubmitForm({ policy, faults, stationFaults, executorOnline, onSubmitted }) {
   const actions = useMemo(
     () => Object.entries(policy ?? {}).filter(([name]) => !INTERNAL.has(name)),
     [policy],
@@ -82,10 +80,13 @@ function SubmitForm({ policy, faults, executorOnline, onSubmitted }) {
   const [args, setArgs] = useState("{}");
   const [runId, setRunId] = useState("");
   const [fault, setFault] = useState("none");
+  const [stationFault, setStationFault] = useState("none");
   const [result, setResult] = useState(null);
+  const [blocked, setBlocked] = useState(null);
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
   const rule = policy?.[action];
+  const simulating = fault !== "none" || stationFault !== "none";
 
   useEffect(() => {
     setArgs(JSON.stringify(startingArguments(action, policy?.[action]), null, 2));
@@ -95,6 +96,7 @@ function SubmitForm({ policy, faults, executorOnline, onSubmitted }) {
     e.preventDefault();
     setError(null);
     setResult(null);
+    setBlocked(null);
     let parsed;
     try {
       parsed = JSON.parse(args);
@@ -105,11 +107,16 @@ function SubmitForm({ policy, faults, executorOnline, onSubmitted }) {
     }
     setBusy(true);
     try {
-      const ack = await api.submit(action, parsed, runId.trim(), fault);
+      const ack = await api.submit(action, parsed, runId.trim(), fault, stationFault);
       setResult(ack);
       onSubmitted();
     } catch (err) {
-      setError(err);
+      if (err.status === 409 && err.body?.health) {
+        setBlocked(err.body);
+        onSubmitted();
+      } else {
+        setError(err);
+      }
     } finally {
       setBusy(false);
     }
@@ -123,11 +130,16 @@ function SubmitForm({ policy, faults, executorOnline, onSubmitted }) {
           {actions.map(([name, r]) => <option key={name} value={name}>{name} (tier {r.tier})</option>)}
         </select>
       </label>
-      {rule && <p className="muted small">{TIER_TEXT[rule.tier]}</p>}
+      {rule && (
+        <p className="field-hint">
+          <span className={`badge tone-${TIER[rule.tier][0]}`}>Tier {rule.tier}</span>
+          {TIER[rule.tier][1]}
+        </p>
+      )}
       {rule?.bounds && (
-        <p className="muted small">
-          Policy bounds: {Object.entries(rule.bounds).map(([k, [lo, hi]]) => `${k} ${lo}–${hi}`).join(", ")}.
-          The station limits on the executor may be tighter.
+        <p className="field-hint">
+          Bounds: {Object.entries(rule.bounds).map(([k, [lo, hi]]) => `${k} ${lo}–${hi}`).join(", ")}. The
+          station limits on the executor may be tighter.
         </p>
       )}
       <label>
@@ -135,30 +147,57 @@ function SubmitForm({ policy, faults, executorOnline, onSubmitted }) {
         <textarea className="code-editor short" value={args} onChange={(e) => setArgs(e.target.value)}
           spellCheck={false} />
       </label>
-      <label>
-        <span>Simulated fault <span className="muted small">(simulation only)</span></span>
-        <select value={fault} onChange={(e) => setFault(e.target.value)}>
-          {(faults ?? ["none"]).map((f) => <option key={f} value={f}>{FAULT_LABEL[f] ?? f}</option>)}
-        </select>
-      </label>
-      <p className="muted small">
-        Shapes the monitor's readings so the triage classifier can be checked against a known cause.
-      </p>
+      <details className="disclosure boxed">
+        <summary>
+          <Icon name="wave" size={16} /> Simulate a problem
+          {simulating ? <span className="badge tone-warn">On</span> : <span className="muted small">for demos</span>}
+        </summary>
+        <div className="form">
+          <label>
+            <span>Device fault</span>
+            <select value={fault} onChange={(e) => setFault(e.target.value)}>
+              {(faults ?? ["none"]).map((f) => <option key={f} value={f}>{FAULT_LABEL[f] ?? f}</option>)}
+            </select>
+          </label>
+          <p className="field-hint">Shapes the monitor's readings, to check the classifier against a known cause.</p>
+          <label>
+            <span>Station fault</span>
+            <select value={stationFault} onChange={(e) => setStationFault(e.target.value)}>
+              {(stationFaults ?? ["none"]).map((f) => <option key={f} value={f}>{STATION_FAULT_LABEL[f] ?? f}</option>)}
+            </select>
+          </label>
+          <p className="field-hint">Makes the pre-run health check fail, to show a run being blocked.</p>
+        </div>
+      </details>
       <label>
         <span>Run id <span className="muted small">(optional)</span></span>
         <input value={runId} onChange={(e) => setRunId(e.target.value)} placeholder="web-…" />
       </label>
       <div className="actions">
         <button type="submit" className="button primary" disabled={busy || !executorOnline}>
-          {busy ? "Sending…" : "Send to executor"}
+          <Icon name="send" size={16} />{busy ? "Sending…" : "Send to executor"}
         </button>
+        {!executorOnline && <span className="muted small">The executor is offline.</span>}
       </div>
-      {!executorOnline && <p className="muted small">The executor is offline.</p>}
       <ErrorBox error={error} />
       {result && (
-        <Callout tone="good">
-          Accepted as run <code>{result.run_id}</code>, message <code>{result.message_id}</code>
-          {result.duplicate ? " (already received before)" : ""}.
+        <Callout tone="good" title={`Run ${result.run_id} sent`}>
+          The station passed its health check and the executor accepted it
+          {result.duplicate ? " (it had already received this one)" : ""}. Follow it on the Dashboard.
+        </Callout>
+      )}
+      {blocked && (
+        <Callout tone="bad" role="alert" icon="block" title={`Run ${blocked.run_id} was blocked`}>
+          <p>
+            The station failed its pre-run health check, so nothing was run and this is not a device
+            failure. <TagBadge tag={blocked.tag} />
+          </p>
+          <ul>{blocked.problems.map((p, i) => <li key={i}>{p}</li>)}</ul>
+          <p className="small">
+            {blocked.recorded
+              ? "The executor recorded it as blocked, with the health result attached."
+              : "The executor is not reachable, so it has no record of this run."}
+          </p>
         </Callout>
       )}
     </form>
@@ -171,6 +210,7 @@ function TriageResult({ triage }) {
   return (
     <span className="triage">
       <Badge status={c}>{CATEGORY_LABEL[c] ?? c}</Badge>
+      {c !== "pass" && <TagBadge tag={triage.tag} />}
       {c !== "pass" && (
         <span className="muted small">
           {Math.round(triage.confidence * 100)}% confidence
@@ -186,13 +226,13 @@ function TriageResult({ triage }) {
 function TriageDetail({ triage }) {
   return (
     <div className="triage-detail">
-      <div className="scores">
+      <div className="tscores">
         {Object.entries(triage.scores).map(([category, score]) => (
-          <div key={category} className="score">
-            <span className="score-label small">{CATEGORY_LABEL[category]}</span>
-            <span className="score-bar" aria-hidden="true">
-              <span className="score-fill" style={{ width: `${score * 100}%` }} />
-              <span className="score-threshold" style={{ left: `${triage.threshold * 100}%` }} />
+          <div key={category} className="tscore">
+            <span className="small">{CATEGORY_LABEL[category]}</span>
+            <span className="tscore-bar" aria-hidden="true">
+              <span className="tscore-fill" style={{ width: `${score * 100}%` }} />
+              <span className="tscore-threshold" style={{ left: `${triage.threshold * 100}%` }} />
             </span>
             <span className="small mono">{Math.round(score * 100)}%</span>
           </div>
@@ -217,7 +257,13 @@ function TriageDetail({ triage }) {
 function summary(role, row) {
   const p = row.payload;
   if (!p) return "";
-  if (role === "executor") return p.execution ? JSON.stringify(p.execution) : "";
+  if (role === "executor") {
+    // e.g. {"mode": "simulation", "dut_response": "hello"} -> "Simulation · dut response: hello".
+    if (!p.execution) return "";
+    const { mode, ...rest } = p.execution;
+    const parts = Object.entries(rest).map(([k, v]) => `${k.replace(/_/g, " ")}: ${typeof v === "object" ? JSON.stringify(v) : v}`);
+    return [mode && humanize(mode), ...parts].filter(Boolean).join(" · ");
+  }
   if (role === "monitor") {
     if (!p.reference) return "";
     const r = p.reference;
@@ -237,10 +283,10 @@ function Results({ roles, nodes }) {
 
   return (
     <>
-      <div className="tabs" role="tablist">
+      <div className="segmented wide" role="tablist">
         {roles.map((r) => (
           <button key={r} type="button" role="tab" aria-selected={role === r}
-            className={`tab ${role === r ? "on" : ""}`} onClick={() => setRole(r)}>
+            className={role === r ? "on" : ""} onClick={() => setRole(r)}>
             {ROLE_LABEL[r] ?? r}
           </button>
         ))}
@@ -276,14 +322,14 @@ function ResultRow({ role, row, open, onToggle }) {
     <>
       <tr>
         <td><code title={row.message_id}>{row.message_id.slice(0, 8)}</code></td>
-        <td><Badge status={row.state}>{row.state.replace("_", " ")}</Badge></td>
+        <td><Badge status={row.state} /></td>
         <td className="wrap">
-          {row.error ? <span className="problem">{row.error}</span> : summary(role, row)}
+          {row.error ? <span className="cell-error" title={row.error}>{row.error}</span> : summary(role, row)}
         </td>
         <td>
           {row.payload && (
             <button type="button" className="button small" onClick={onToggle} aria-expanded={open}>
-              {open ? "Hide" : role === "triage" ? "Why" : "Payload"}
+              {open ? "Hide" : role === "triage" ? "Why?" : "Details"}
             </button>
           )}
         </td>
@@ -303,6 +349,8 @@ function ResultRow({ role, row, open, onToggle }) {
         <tr className="subrow">
           <td colSpan={4}>
             {role === "triage" && row.payload.triage?.scores && <TriageDetail triage={row.payload.triage} />}
+            <h3>Station health before this run</h3>
+            <HealthChecks health={row.payload.health} collapsible />
             <details>
               <summary className="small">Full payload</summary>
               <pre className="json">{JSON.stringify(row.payload, null, 2)}</pre>
@@ -323,19 +371,17 @@ export default function Cluster() {
 
   return (
     <>
-      <header className="page-head">
-        <h1>Cluster</h1>
-      </header>
+      <PageHeader title="Cluster" subtitle="Four nodes pass each run along: run, measure, classify, report." />
       <ErrorBox error={cluster.error || policy.error} />
       {!cluster.data ? (
         <Spinner />
       ) : (
         <>
-          <Card title="Nodes">
+          <Card icon="cluster" title="Nodes" subtitle="Green answers, red is offline. Updates every 2 seconds.">
             {nodes.length === 0 ? (
               <Callout tone="warn">No nodes in config/cluster.json.</Callout>
             ) : (
-              <Nodes cluster={cluster.data} />
+              <NodePipeline nodes={nodes} showUrl />
             )}
             {!anyOnline && nodes.length > 0 && (
               <div className="help">
@@ -347,12 +393,14 @@ export default function Cluster() {
               </div>
             )}
           </Card>
+          <StationHealth />
           <div className="two-col">
-            <Card title="Send a run">
+            <Card icon="send" title="Send a run">
               <SubmitForm policy={policy.data?.policy} faults={policy.data?.simulated_faults}
+                stationFaults={policy.data?.simulated_station_faults}
                 executorOnline={executorOnline} onSubmitted={cluster.reload} />
             </Card>
-            <Card title="Processed messages">
+            <Card icon="activity" title="Processed messages" subtitle="What each node has handled, newest first.">
               <Results roles={cluster.data.roles} nodes={nodes} />
             </Card>
           </div>

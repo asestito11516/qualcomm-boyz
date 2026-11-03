@@ -9,6 +9,7 @@ does the work; it holds no logic of its own.
     python -m teststation serve [--presets DIR] [--runs DIR] [--config DIR] [--host HOST] [--port PORT]
     python -m teststation node --role ROLE [--config FILE] [--data-dir DIR] [--limits FILE]
     python -m teststation cluster-demo
+    python -m teststation health [--config FILE] [--simulated-fault FAULT]
     python -m teststation approve DATABASE MESSAGE_ID
     python -m teststation safety-demo [--limits FILE]
     python -m teststation capture {dump,errors} ...
@@ -106,6 +107,8 @@ def _evaluate(args):
         print(f"{path}: {verdict['result'].upper()}")
         if verdict["result"] == "failed":
             bad += 1
+            print(f"  tagged {verdict['tag']}: {verdict['tag_reason']}" if verdict.get("tag")
+                  else f"  untagged: {verdict['tag_reason']}")
         # Under a failed run, one line per step that let it down. A failed
         # verdict is a result, not an error, so it goes to stdout.
         for step in verdict["steps"]:
@@ -145,6 +148,7 @@ def _serve(args):
 DELEGATED = {
     "node": ("cluster.node", "run one UNO Q node role"),
     "cluster-demo": ("cluster.demo", "launch four local nodes and check delivery and restarts"),
+    "health": ("cluster.health", "check the station is healthy enough to start a run"),
     "approve": ("cluster.approve", "operator approval of a tier 3 action (local shell only)"),
     "safety-demo": ("safety.demo", "interactive station safety limits demo"),
     "capture": ("capture.__main__", "dump raw node output or show ingestion errors"),

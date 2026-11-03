@@ -230,7 +230,7 @@ reference inputs replace the simulated monitor.
 | `out_of_range` | around 4.2 V | `dut_defect` |
 | `intermittent` | three 3.3 V, two 4.4 V | `intermittent` |
 | `bad_probe` | 12 V | `station_setup` |
-| `no_signal` | 0 V | `unknown` (station or DUT, tied) |
+| `no_signal` | 0 V | `unknown` (station or DUT, tied; best guess `dut_defect` when the run passed its health check) |
 | `noisy` | scattered 1.9–4.4 V | `unknown` (below threshold) |
 
 ```json
@@ -239,3 +239,69 @@ reference inputs replace the simulated monitor.
 
 The web app's Cluster page has a "Simulated fault" picker, and its Triage
 tab shows each result's category, confidence, scores and reasons.
+
+## Station health check (SCRUM-19)
+
+Before a run starts, the station checks itself, so a setup problem is
+reported as one and not blamed on the device under test. Code:
+`cluster/health.py` (the check), `cluster/roles.py` (`self_test`, each
+node's part); tests: `tests/test_health.py`.
+
+| Check | Target | Fails when |
+| --- | --- | --- |
+| `node_up` | every role | the node is missing from `cluster.json`, unreachable, or not ready on `/health` |
+| `station_sensors` | executor | the temperature sensor does not answer, or the station is above its ceiling |
+| `station_limits` | executor | never; a **warning** when there is no limits file (pin commands will be refused) |
+| `reference_sensor` | monitor | the probe returns no readings of the station's own 3.3 V reference |
+| `reference_sane` | monitor | the readings are 0 V, outside anything the reference could produce, or outside 3.3 ± 0.15 V |
+
+The monitor measures the station's **own reference source**, not the DUT,
+so a bad reading there is the station's fault. Each node answers its part
+on `GET /selftest`; a check whose node is down is `not_checked`. The
+station is healthy when no check `failed`.
+
+```bash
+teststation health                    # exit code 0 healthy, 1 unhealthy
+teststation health --simulated-fault reference_drift
+```
+
+**Blocking.** `POST /api/cluster/submit` runs the check first. If the
+station is unhealthy it answers 409 with the explanation, the failed
+checks and the tag `station/setup`. Nothing is executed: if the executor
+is up the run is still sent, and the executor stores it in state
+`blocked` with the health result, so a blocked run has a record too. The
+executor refuses any run whose `payload.health` is present and not
+healthy (runs with no health result are let through, for older clients).
+
+**Tags.** Every failure is tagged `station/setup` or `DUT`:
+
+- the triage result has `tag`: `station_setup` → `station/setup`,
+  `dut_defect` and `intermittent` → `DUT`, `pass` and `unknown` untagged.
+  A failed health result in the payload counts as strong `station_setup`
+  evidence whatever the readings were. The report summary states the tag.
+- a run file's verdict has `tag` and `tag_reason` when it failed:
+  `station/setup` if its health check failed, `DUT` if it passed,
+  untagged if none was recorded. A run from an unhealthy station always
+  fails, since its readings cannot be trusted.
+
+**Attached to every run record.** `payload.health` travels with the run
+through all four nodes, and run files keep it under `health` (written
+back by `teststation evaluate`). The web app shows it on the Cluster page
+(a live Station health card, and with each processed message) and on the
+Runs page.
+
+### Simulated station faults
+
+Simulation only, like `simulated_fault`: the web form's "Simulated station
+fault" picker, `GET /api/health?simulated_fault=…` and `teststation health
+--simulated-fault` pass it to the nodes' self-tests.
+
+| Fault | Fails |
+| --- | --- |
+| `sensor_silent` | `reference_sensor` (no readings) |
+| `reference_drift` | `reference_sane` (2.7 V) |
+| `bad_probe` | `reference_sane` (12 V) |
+| `overheated` | `station_sensors` (75 °C) |
+
+Placeholder values: the 3.3 ± 0.15 V reference is a constant
+(`REFERENCE_SOURCE` in `roles.py`) until the real rail is characterised.

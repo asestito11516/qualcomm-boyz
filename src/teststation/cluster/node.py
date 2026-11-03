@@ -3,13 +3,15 @@ import argparse
 import json
 import sqlite3
 import threading
+import urllib.parse
 import urllib.request
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from .contract import MAX_MESSAGE_BYTES, ROLES, envelope, validate
-from .roles import process
+from .health import RunBlocked
+from .roles import process, self_test
 from .orchestrator import ApprovalRequired, Orchestrator
 from ..safety import SafeCommandExecutor, SafetyValidator, load_limits
 from ..safety.mock_hardware import MockHardware
@@ -58,8 +60,14 @@ class Node:
 
     def results(self):
         with self.lock:
-            return [{"message_id": row[0], "state": row[1], "payload": json.loads(row[2]) if row[2] else None,
-                     "error": row[3]} for row in self.db.execute("SELECT id,state,result,error FROM inbox ORDER BY rowid")]
+            rows = self.db.execute("SELECT id,state,result,error,body FROM inbox ORDER BY rowid").fetchall()
+        results = []
+        for message_id, state, result, error, body in rows:
+            message = json.loads(body)
+            results.append({"message_id": message_id, "run_id": message["run_id"],
+                            "received_at": message["timestamp"], "action": message["payload"].get("action"),
+                            "state": state, "payload": json.loads(result) if result else None, "error": error})
+        return results
 
     def tick(self):
         with self.lock:
@@ -79,6 +87,11 @@ class Node:
                         self.db.execute("INSERT OR IGNORE INTO outbox(id,body) VALUES (?,?)",
                                         (outgoing["message_id"], json.dumps(outgoing)))
                     self.db.execute("UPDATE inbox SET state='done',result=? WHERE id=?", (json.dumps(payload), message_id))
+            except RunBlocked as exc:
+                # Keeps the payload, so the record still holds the health result.
+                with self.lock, self.db:
+                    self.db.execute("UPDATE inbox SET state='blocked',result=?,error=? WHERE id=?",
+                                    (json.dumps(message["payload"]), str(exc), message_id))
             except ApprovalRequired as exc:
                 with self.lock, self.db:
                     self.db.execute("UPDATE inbox SET state='awaiting_approval',error=? WHERE id=?",
@@ -122,8 +135,16 @@ def handler_for(node):
             self.wfile.write(body)
 
         def do_GET(self):
-            if self.path == "/health":
+            url = urllib.parse.urlsplit(self.path)
+            if url.path == "/health":
                 self.reply(200, {"role": node.role, "status": "ready"})
+            elif url.path == "/selftest":
+                # The node's part of the pre-run station health check.
+                fault = urllib.parse.parse_qs(url.query).get("simulated_fault", ["none"])[0]
+                try:
+                    self.reply(200, self_test(node.role, node.station, fault))
+                except ValueError as exc:
+                    self.reply(400, {"error": str(exc)})
             elif self.path == "/results":
                 self.reply(200, node.results())
             else:
