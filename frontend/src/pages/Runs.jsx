@@ -39,10 +39,18 @@ function RunDetail({ entry, onEvaluated }) {
   };
 
   const name = entry.file.replace(/\.yaml$/, "");
-  const button = entry.valid && (!entry.stored || entry.stale) && (
-    <button type="button" className="button primary" disabled={busy} onClick={evaluate}>
-      {busy ? "Storing…" : "Store verdict"}
-    </button>
+  // Export is offered for every valid run; Store verdict only when the
+  // stored verdict is missing or out of date.
+  const button = entry.valid && (
+    <>
+      {/* A link, not a fetch: "download" makes the browser save the file. */}
+      <a className="button" href={api.reportUrl(entry.file)} download>Export report</a>
+      {(!entry.stored || entry.stale) && (
+        <button type="button" className="button primary" disabled={busy} onClick={evaluate}>
+          {busy ? "Storing…" : "Store verdict"}
+        </button>
+      )}
+    </>
   );
 
   if (!entry.valid) {

@@ -173,6 +173,8 @@ h3 { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.05em; color
   cursor: pointer;
 }
 .button:hover:not(:disabled) { background: var(--surface-2); }
+/* A link that looks like a button, e.g. a download. */
+a.button { display: inline-block; color: var(--text); text-decoration: none; }
 .button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
 .button.primary:hover:not(:disabled) { filter: brightness(1.08); background: var(--accent); }
 .button:disabled { opacity: 0.5; cursor: not-allowed; }

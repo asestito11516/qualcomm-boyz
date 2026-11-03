@@ -11,6 +11,7 @@ server hands it to the browser. Everything the app shows comes from the
     GET  /api/runs                    every run and its verdict
     POST /api/runs/evaluate           store the verdict in every run file
     POST /api/runs/<file>/evaluate    store the verdict in one run file
+    GET  /api/runs/<file>/report      download one run's failure report (Markdown)
     GET  /api/stations                every station's safety limits
     GET  /api/cluster                 each node's address and health
     GET  /api/cluster/actions         the action policy and the simulated faults
@@ -33,12 +34,13 @@ from importlib.resources import files
 from pathlib import Path
 
 import yaml
-from flask import Flask, abort, jsonify, request, send_from_directory
+from flask import Flask, Response, abort, jsonify, request, send_from_directory
 
 from .cluster.contract import ROLES, envelope
 from .cluster.roles import SIMULATED_SAMPLES
 from .loader import _inspect, _summarise, scan_presets
-from .runs import RunError, judge_run, record_verdict, scan_runs
+from .report import build_report
+from .runs import RunError, judge_run, load_run, record_verdict, scan_runs
 from .safety import LimitsConfigError, load_limits
 
 # Preset ids double as file names, so only these characters are accepted
@@ -326,6 +328,20 @@ def create_app(presets_dir="presets", runs_dir="runs", config_dir="config"):
         except RunError as e:
             return jsonify({"error": "run could not be evaluated", "problems": e.problems}), 422
         return jsonify(next(e for e in _runs_payload(runs_dir, presets_dir) if e["file"] == name))
+
+    @app.get("/api/runs/<name>/report")
+    def run_report(name):
+        path = run_path(name)
+        try:
+            # load_run gives (run, preset); "*" passes them as the last two
+            # arguments. as_posix() writes the path with "/" on Windows too.
+            text = build_report(path.as_posix(), *load_run(path, presets_dir))
+        except RunError as e:
+            return jsonify({"error": "run could not be loaded", "problems": e.problems}), 422
+        # "attachment" makes the browser save the file instead of showing it.
+        return Response(text, mimetype="text/markdown", headers={
+            "Content-Disposition": f'attachment; filename="{path.stem}_report.md"',
+        })
 
     @app.post("/api/runs/evaluate")
     def evaluate_all():
