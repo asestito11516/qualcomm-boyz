@@ -21,7 +21,11 @@ Checking a run file happens in this order:
     2. check its fields against Run below
     3. find the preset it names, which must itself be valid
     4. check that every reading belongs to a step of that preset
-       which takes readings, and that no step has two readings
+       which takes readings, that no step has two readings, and that
+       every metric is one the preset declares
+
+"teststation review" marks the run's failure report (report.py) as
+reviewed, also by writing into the run file.
 """
 
 import os
@@ -30,7 +34,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from pydantic import AwareDatetime, ValidationError
+from pydantic import AwareDatetime, Field, ValidationError
 
 from .loader import PresetError, _format_loc, _UniqueKeyLoader, load_preset
 from .schema import Name, _Model
@@ -65,23 +69,50 @@ class Reading(_Model):
 
 
 #####################################################
+# Who marked a run's failure report as reviewed, and when.
+#
+# In:  by - the reviewer's name
+#      at - when they reviewed it; must include a timezone
+# Out: a checked review
+#
+#####################################################
+class Review(_Model):
+    by: str = Field(min_length=1)
+    at: AwareDatetime
+
+
+#####################################################
 # One complete run file.
 #
 # In:  preset     - id of the preset that was run
 #      station    - which station ran it (optional)
+#      firmware   - firmware/build version of the device under test
+#                   (optional)
 #      started_at - when the run started (optional)
+#      health     - station health when it ran, name -> value, e.g.
+#                   {"board_temp_c": 41.2} (optional)
+#      metrics    - value of each domain metric the preset declares
+#                   (optional)
 #      readings   - the readings taken, in any order
+#      logs       - log lines to quote in the failure report (optional)
 #      verdict    - written by "teststation evaluate"; left out until
 #                   the run has been evaluated
+#      review     - written by "teststation review"; left out while the
+#                   failure report is a draft
 # Out: a checked run
 #
 #####################################################
 class Run(_Model):
     preset: Name
     station: str = ""
+    firmware: str = ""
     started_at: AwareDatetime | None = None
+    health: dict[str, Any] = {}
+    metrics: dict[Name, Any] = {}
     readings: list[Reading]
+    logs: list[str] = []
     verdict: dict | None = None
+    review: Review | None = None
 
 
 #####################################################
@@ -196,6 +227,10 @@ def load_run(path, presets_dir="presets"):
                 f"readings[{i}].step: '{reading.step}' already has a reading in this run"
             )
         seen.add(reading.step)
+    # A metric the preset does not declare would be left out of the report.
+    for name in run.metrics:
+        if name not in preset.metrics:
+            problems.append(f"metrics.{name}: preset '{run.preset}' declares no metric '{name}'")
     if problems:
         raise RunError(path, problems)
     return run, preset
@@ -221,11 +256,53 @@ def judge_run(run, preset):
 
 
 #####################################################
-# Evaluates a run file and writes the verdict into it, replacing any
-# verdict stored before.
+# Writes a run back to its file.
 #
 # The file is written to a temporary file first and then swapped in,
 # so a crash part-way through cannot leave a half-written run.
+#
+# In:  path - the run file
+#      run  - the Run to write
+# Out: nothing
+#
+#####################################################
+def _save(path, run):
+    # Rebuilt field by field so the order in the file is always the same
+    # and times are written in one format. Empty optional fields are left
+    # out, so the file stays short.
+    data = {"preset": run.preset}
+    if run.station:
+        data["station"] = run.station
+    if run.firmware:
+        data["firmware"] = run.firmware
+    if run.started_at:
+        data["started_at"] = run.started_at.isoformat()
+    if run.health:
+        data["health"] = run.health
+    if run.metrics:
+        data["metrics"] = run.metrics
+    data["readings"] = [
+        {"step": r.step, "value": r.value, "time": r.time.isoformat()} for r in run.readings
+    ]
+    if run.logs:
+        data["logs"] = run.logs
+    if run.verdict is not None:
+        data["verdict"] = run.verdict
+    # Every field of Run must be written here, or the next "evaluate" or
+    # "review" would silently drop it from the file.
+    if run.review is not None:
+        data["review"] = {"by": run.review.by, "at": run.review.at.isoformat()}
+
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(
+        _HEADER + yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8"
+    )
+    os.replace(temporary, path)
+
+
+#####################################################
+# Evaluates a run file and writes the verdict into it, replacing any
+# verdict stored before.
 #
 # In:  path        - the run file
 #      presets_dir - the folder to find the preset in
@@ -235,26 +312,32 @@ def judge_run(run, preset):
 def record_verdict(path, presets_dir="presets"):
     path = Path(path)
     run, preset = load_run(path, presets_dir)
-    verdict = judge_run(run, preset)
+    run.verdict = judge_run(run, preset)
+    _save(path, run)
+    return run.verdict
 
-    # Rebuilt field by field so the order in the file is always the same
-    # and times are written in one format.
-    data = {"preset": run.preset}
-    if run.station:
-        data["station"] = run.station
-    if run.started_at:
-        data["started_at"] = run.started_at.isoformat()
-    data["readings"] = [
-        {"step": r.step, "value": r.value, "time": r.time.isoformat()} for r in run.readings
-    ]
-    data["verdict"] = verdict
 
-    temporary = path.with_name(path.name + ".tmp")
-    temporary.write_text(
-        _HEADER + yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8"
-    )
-    os.replace(temporary, path)
-    return verdict
+#####################################################
+# Marks a run's failure report as reviewed by a person. Until then the
+# report is a draft. Marking it again replaces the earlier review.
+#
+# In:  path        - the run file
+#      by          - the reviewer's name
+#      presets_dir - the folder to find the preset in
+# Out: the Review that was stored; raises RunError as load_run does,
+#      or if no name is given
+#
+#####################################################
+def mark_reviewed(path, by, presets_dir="presets"):
+    path = Path(path)
+    # Checked here so a blank name ("--by ' '") is a RunError the command
+    # line can print, not a pydantic error from Review.
+    if not by.strip():
+        raise RunError(path, ["review.by: give the reviewer's name"])
+    run, _ = load_run(path, presets_dir)
+    run.review = Review(by=by.strip(), at=datetime.now(timezone.utc))
+    _save(path, run)
+    return run.review
 
 
 #####################################################

@@ -29,6 +29,7 @@ npm run build
 src/teststation/
 ├── loader.py schema.py      preset format and validator
 ├── runs.py verdict.py       run files and pass/fail verdicts
+├── report.py                developer-ready failure reports (Markdown)
 ├── server.py                Flask API, and serves the built web app
 ├── cluster/                 UNO Q node roles, message contract, action tiers
 ├── safety/                  per-station safety limits and safe executor
@@ -55,6 +56,8 @@ from the repository root.
 | --- | --- | --- |
 | `teststation validate [FILES]` | Check preset files. | [presets-and-runs.md](docs/presets-and-runs.md) |
 | `teststation evaluate [FILES]` | Judge run files and store the verdict in them. | [presets-and-runs.md](docs/presets-and-runs.md#runs-and-verdicts) |
+| `teststation report RUN_FILE [-o FILE]` | Write a run's failure report as Markdown. | [presets-and-runs.md](docs/presets-and-runs.md#failure-reports) |
+| `teststation review RUN_FILE --by NAME` | Mark a run's failure report as reviewed (it is a draft until then). | [presets-and-runs.md](docs/presets-and-runs.md#failure-reports) |
 | `teststation serve` | Web app at http://127.0.0.1:8000. | [below](#web-app) |
 | `teststation node --role ROLE [--limits FILE]` | Run one node of the four-role cluster. | [cluster.md](docs/cluster.md) |
 | `teststation cluster-demo` | Start four local nodes and check delivery and restart recovery. | [cluster.md](docs/cluster.md#run-and-verify) |
@@ -74,7 +77,7 @@ teststation serve            # then open http://127.0.0.1:8000
 | --- | --- |
 | Overview | Counts of presets, runs, online nodes and stations, and a list of what needs attention (invalid files, failed runs, stale or unstored verdicts). |
 | Presets | Browse presets, their steps, limits, runs and validity checks. Edit, duplicate or create a preset in a YAML editor that re-checks as you type and only saves a valid preset. |
-| Runs | Filter runs by result, see each step's verdict and the out-of-range readings, and store verdicts (one run or all). |
+| Runs | Filter runs by result, see each step's verdict and the out-of-range readings, store verdicts (one run or all), and export a run's failure report as Markdown. |
 | Cluster | See which nodes are up, send a run to the executor (any client action, with its policy tier and bounds shown, and optionally a simulated fault), and follow what each node processed, including the triage category and confidence. |
 | Stations | Each station's safety limits. |
 
@@ -122,6 +125,8 @@ client ──▶ Executor ──▶ Monitor ──▶ Triage ──▶ Reasoner/
   `--limits` the executor fails closed and rejects every pin command.
 - **Presets and runs** (`loader.py`, `runs.py`, `verdict.py`): describe a
   test in YAML, then compare a run's readings with it to get a verdict.
+  `report.py` turns a run into a failure report a developer can reproduce
+  from.
 - **Log capture** (`capture/`): its parsers read the cluster's contract
   messages and the safety log format.
 - **Run state** (`run_state/`): its actions are the same names as the

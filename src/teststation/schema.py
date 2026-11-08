@@ -159,6 +159,27 @@ class Limits(_Model):
 
 
 # ---------------------------------------------------------------------------
+# metrics: domain values the station records with every run
+# ---------------------------------------------------------------------------
+
+
+#####################################################
+# One domain metric, such as a cycle number, a battery capacity or a
+# motor speed. Unlike a measure it belongs to no step and has no pass
+# rule: the run file records its value, and the failure report shows
+# it so a developer has the context of the failure.
+#
+# In:  unit        - shown next to the value, e.g. "mAh" (optional)
+#      description - what the metric is (optional)
+# Out: a checked metric
+#
+#####################################################
+class Metric(_Model):
+    unit: str = ""
+    description: str = ""
+
+
+# ---------------------------------------------------------------------------
 # steps: the actions a test is made of
 #
 # Each class is one action. The "action" field is fixed to a single word
@@ -333,7 +354,7 @@ class CrossReferenceError(ValueError):
 # One complete preset file.
 #
 # In:  schema_version, id, name, limits, steps and report, plus the
-#      optional description and connections
+#      optional description, connections and metrics
 # Out: a checked preset; rejected if any field is invalid or the
 #      sections do not agree with each other
 #
@@ -351,6 +372,9 @@ class Preset(_Model):
     steps: list[Step] = Field(min_length=1)  # at least one step
     # Measurement names to show the engineer in results.
     report: list[Name] = Field(min_length=1)
+    # name -> domain metric, e.g. {"capacity": {unit: mAh}}. Each run
+    # records the values; the failure report lists every one.
+    metrics: dict[Name, Metric] = {}
 
     #####################################################
     # Checks the rules that link one section to another.

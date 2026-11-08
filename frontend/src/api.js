@@ -38,6 +38,8 @@ export const api = {
   runs: () => call("GET", "/api/runs"),
   evaluateRun: (file) => call("POST", `/api/runs/${encodeURIComponent(file)}/evaluate`),
   evaluateAll: () => call("POST", "/api/runs/evaluate"),
+  // An address, not a call: used as a link so the browser downloads the file.
+  reportUrl: (file) => `/api/runs/${encodeURIComponent(file)}/report`,
 
   stations: () => call("GET", "/api/stations"),
 
