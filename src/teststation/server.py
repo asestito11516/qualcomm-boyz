@@ -17,6 +17,9 @@ server hands it to the browser. Everything the app shows comes from the
     GET  /api/cluster/actions         the action policy and the simulated faults
     GET  /api/cluster/<role>/results  one node's processed messages
     POST /api/cluster/submit          send a new run to the executor
+    GET  /api/cluster/classifier-suite       latest scoring report and baseline
+    POST /api/cluster/classifier-suite       evaluate labeled classifier cases
+    POST /api/cluster/classifier-suite/baseline  record the latest report as baseline
 
 There is deliberately no approval address: tier 3 actions are approved with
 "teststation approve" in a local shell (see docs/cluster.md). The server is
@@ -27,6 +30,7 @@ import json
 import os
 import re
 import tempfile
+import threading
 import urllib.error
 import urllib.request
 import uuid
@@ -37,6 +41,7 @@ import yaml
 from flask import Flask, Response, abort, jsonify, request, send_from_directory
 
 from .cluster.contract import ROLES, envelope
+from .cluster.evaluation import run_suite
 from .cluster.roles import SIMULATED_SAMPLES
 from .loader import _inspect, _summarise, scan_presets
 from .report import build_report
@@ -237,6 +242,27 @@ def _node_request(url, message=None):
 def create_app(presets_dir="presets", runs_dir="runs", config_dir="config"):
     presets_dir, runs_dir, config_dir = Path(presets_dir), Path(runs_dir), Path(config_dir)
     app = Flask(__name__, static_folder=None)
+    suite_path = config_dir.parent / "data" / "classifier-suite.json"
+    suite_lock = threading.Lock()
+
+    def suite_state():
+        if not suite_path.exists():
+            return {"latest": None, "baseline": None}
+        return json.loads(suite_path.read_text(encoding="utf-8"))
+
+    def save_suite_state(state):
+        suite_path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = None
+        try:
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=suite_path.parent,
+                                             delete=False) as stream:
+                temporary = Path(stream.name)
+                json.dump(state, stream, allow_nan=False, indent=2)
+                stream.write("\n")
+            os.replace(temporary, suite_path)
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
 
     def peers():
         # Re-read so an edited cluster.json is picked up without a restart.
@@ -362,6 +388,49 @@ def create_app(presets_dir="presets", runs_dir="runs", config_dir="config"):
         return jsonify(_stations_payload(config_dir / "stations"))
 
     # Cluster ---------------------------------------------------------
+
+    @app.get("/api/cluster/classifier-suite")
+    def classifier_suite_state():
+        try:
+            with suite_lock:
+                return jsonify(suite_state())
+        except (OSError, ValueError):
+            return jsonify({"error": "Could not read the saved classifier reports."}), 500
+
+    @app.post("/api/cluster/classifier-suite")
+    def classifier_suite_run():
+        if request.content_length is not None and request.content_length > 1_000_000:
+            abort(400, description="suite must be smaller than 1 MB")
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict) or not isinstance(body.get("cases"), list):
+            abort(400, description="send {\"cases\": [...]} with labeled classifier inputs")
+        if len(body["cases"]) > 200:
+            abort(400, description="suite must contain at most 200 cases")
+        try:
+            report = run_suite(body["cases"])
+        except ValueError as exc:
+            abort(400, description=str(exc))
+        try:
+            with suite_lock:
+                state = suite_state()
+                state["latest"] = report
+                save_suite_state(state)
+            return jsonify(state)
+        except (OSError, ValueError):
+            return jsonify({"error": "Could not save the classifier report. The previous report was kept."}), 500
+
+    @app.post("/api/cluster/classifier-suite/baseline")
+    def classifier_suite_baseline():
+        try:
+            with suite_lock:
+                state = suite_state()
+                if state["latest"] is None or not state["latest"]["metrics"]["scored"]:
+                    abort(400, description="run a suite with labeled cases before recording a baseline")
+                state["baseline"] = state["latest"]
+                save_suite_state(state)
+            return jsonify(state)
+        except (OSError, ValueError):
+            return jsonify({"error": "Could not save the baseline. The previous baseline was kept."}), 500
 
     @app.get("/api/cluster")
     def cluster():
