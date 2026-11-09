@@ -48,6 +48,15 @@ export const api = {
 
   dashboard: (n) => call("GET", `/api/dashboard?n=${encodeURIComponent(n)}`),
 
+  communicationStations: (coordinator) =>
+    call("GET", `/api/communication/stations?coordinator=${encodeURIComponent(coordinator)}`),
+  communicationBatch: (coordinator, scenario) =>
+    call("POST", "/api/communication/batches", { coordinator, scenario }),
+  communicationRun: (coordinator, runId) =>
+    call("GET", `/api/communication/runs/${encodeURIComponent(runId)}?coordinator=${encodeURIComponent(coordinator)}`),
+  communicationRejection: (coordinator) =>
+    call("POST", "/api/communication/rejection-check", { coordinator }),
+
   cluster: () => call("GET", "/api/cluster"),
   actions: () => call("GET", "/api/cluster/actions"),
   classifierSuite: () => call("GET", "/api/cluster/classifier-suite"),

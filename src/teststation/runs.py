@@ -40,7 +40,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import AwareDatetime, ValidationError, model_validator, Field
+from pydantic import AwareDatetime, ValidationError, model_validator, field_validator, Field
 
 from .cluster.health import DUT_TAG, STATION_TAG, STATUSES, problems
 
@@ -138,6 +138,11 @@ class Health(_Model):
 # Out: a checked run
 #
 #####################################################
+class Review(_Model):
+    by: str = Field(min_length=1)
+    at: AwareDatetime
+
+
 class Run(_Model):
     preset: Name
     station: str = ""
@@ -149,6 +154,15 @@ class Run(_Model):
     logs: list[str] = []
     verdict: dict | None = None
     review: Review | None = None
+
+    @field_validator("health")
+    @classmethod
+    def _validate_preflight_health(cls, value):
+        # Reports also store free-form measurements here. Only structured
+        # preflight results can attribute a failure to the station or DUT.
+        if any(key in value for key in ("healthy", "checked_at", "checks")):
+            Health.model_validate(value)
+        return value
 
 
 #####################################################
@@ -281,10 +295,10 @@ def load_run(path, presets_dir="presets"):
 #
 #####################################################
 def _tag(run):
-    if run.health is None:
+    if "healthy" not in run.health:
         return None, "no station health check was recorded, so this cannot be put on the station or the DUT"
-    if not run.health.healthy:
-        found = "; ".join(problems(run.health.model_dump(mode="json")))
+    if run.health["healthy"] is False:
+        found = "; ".join(problems(run.health))
         return STATION_TAG, f"the station failed its health check before the run: {found}"
     return DUT_TAG, "the station passed its health check before the run"
 
@@ -305,7 +319,7 @@ def judge_run(run, preset):
     outcome = evaluate(preset, readings)
     verdict = {"result": outcome["result"]}
     # Readings from an unhealthy station cannot be trusted either way.
-    if run.health is not None and not run.health.healthy:
+    if run.health.get("healthy") is False:
         verdict["result"] = "failed"
     if verdict["result"] == "failed":
         tag, reason = _tag(run)

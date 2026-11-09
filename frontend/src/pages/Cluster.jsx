@@ -15,6 +15,7 @@ import {
 import { formatTime } from "../format.js";
 import { useApi } from "../useApi.js";
 import ClassifierSuite from "./ClassifierSuite.jsx";
+import StationCommunication from "./StationCommunication.jsx";
 
 // Actions other roles run on their own; a client cannot ask for them.
 const INTERNAL = new Set(["read_reference", "classify", "draft_report"]);
@@ -423,7 +424,7 @@ function AuditLog() {
   );
 }
 
-export default function Cluster() {
+function Pipeline() {
   const cluster = useApi(api.cluster, { interval: 2000 });
   const policy = useApi(api.actions);
   const nodes = cluster.data?.nodes ?? [];
@@ -432,7 +433,6 @@ export default function Cluster() {
 
   return (
     <>
-      <PageHeader title="Cluster" subtitle="Four nodes pass each run along: run, measure, classify, report." />
       <ErrorBox error={cluster.error || policy.error} />
       {!cluster.data ? (
         <Spinner />
@@ -469,6 +469,28 @@ export default function Cluster() {
         </>
       )}
       <ClassifierSuite />
+    </>
+  );
+}
+
+
+export default function Cluster() {
+  const [view, setView] = useState("communication");
+  return (
+    <>
+      <PageHeader title="Cluster" subtitle="Discover stations and exchange batches, or inspect the four-role agent pipeline." />
+      <div className="segmented wide" role="tablist" aria-label="Cluster view">
+        <button type="button" role="tab" id="communication-tab" aria-controls="communication-panel"
+          aria-selected={view === "communication"} className={`${view === "communication" ? "on" : ""}`}
+          onClick={() => setView("communication")}>Station communication</button>
+        <button type="button" role="tab" id="pipeline-tab" aria-controls="pipeline-panel"
+          aria-selected={view === "pipeline"} className={`${view === "pipeline" ? "on" : ""}`}
+          onClick={() => setView("pipeline")}>Agent pipeline</button>
+      </div>
+      <div role="tabpanel" id="communication-panel" aria-labelledby="communication-tab" hidden={view !== "communication"}>
+        <StationCommunication />
+      </div>
+      {view === "pipeline" && <div role="tabpanel" id="pipeline-panel" aria-labelledby="pipeline-tab"><Pipeline /></div>}
     </>
   );
 }

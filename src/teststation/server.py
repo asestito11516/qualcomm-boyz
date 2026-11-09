@@ -284,6 +284,8 @@ def _audit_entries(peers, run_id=None, approver=None):
 def create_app(presets_dir="presets", runs_dir="runs", config_dir="config"):
     presets_dir, runs_dir, config_dir = Path(presets_dir), Path(runs_dir), Path(config_dir)
     app = Flask(__name__, static_folder=None)
+    from .communication_web import communication
+    app.register_blueprint(communication)
     suite_path = config_dir.parent / "data" / "classifier-suite.json"
     suite_lock = threading.Lock()
 

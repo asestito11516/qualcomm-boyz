@@ -199,6 +199,9 @@ def _serve(args):
 # main() runs each one. Everything after the command word is passed on, so
 # "teststation node --help" shows the node's own options.
 DELEGATED = {
+    "station": ("cluster.station", "run a networked batch station"),
+    "coordinator": ("cluster.coordinator", "discover stations and coordinate parallel batches"),
+    "protocol-test": ("cluster.protocol_test", "test the station protocol over real TCP and save a run log"),
     "classifier-suite": ("cluster.evaluation", "score classifier cases against ground truth"),
     "node": ("cluster.node", "run one UNO Q node role"),
     "cluster-demo": ("cluster.demo", "launch four local nodes and check delivery and restarts"),

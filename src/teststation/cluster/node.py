@@ -18,8 +18,9 @@ from ..safety.mock_hardware import MockHardware
 
 
 class Node:
-    def __init__(self, role, database, peers, limits=None, hardware=None):
+    def __init__(self, role, database, peers, limits=None, hardware=None, forward=True):
         self.role, self.peers = role, peers
+        self.forward = forward
         # Physical commands pass the station's safety limits after the policy tier check.
         # No limits means fail-closed defaults; MockHardware stands in for Bridge RPC.
         self.station = SafeCommandExecutor(SafetyValidator(limits or load_limits()), hardware or MockHardware())
@@ -83,7 +84,7 @@ class Node:
                 payload = process(self.role, message, self.orchestrator, self.station)
                 outgoing = None
                 index = ROLES.index(self.role)
-                if index < len(ROLES) - 1:
+                if self.forward and index < len(ROLES) - 1:
                     outgoing = envelope(message["run_id"], ROLES[index + 1], payload, self.role,
                                         str(uuid.uuid5(uuid.NAMESPACE_URL, message_id + ':' + self.role)))
                 with self.lock, self.db:

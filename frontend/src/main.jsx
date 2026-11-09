@@ -27,13 +27,13 @@ function ClusterStatus() {
   const nodes = cluster.data?.nodes ?? [];
   const online = nodes.filter((n) => n.online).length;
   let tone = "neutral";
-  let text = "Checking cluster…";
+  let text = "Checking agent pipeline…";
   if (cluster.error) {
     tone = "bad";
     text = "Server unreachable";
   } else if (cluster.data) {
     tone = nodes.length && online === nodes.length ? "good" : online ? "warn" : "bad";
-    text = `${online} of ${nodes.length} nodes online`;
+    text = `Agent pipeline: ${online}/${nodes.length} online`;
   }
   return (
     <Link to="/cluster" className={`side-status tone-${tone}`}>
