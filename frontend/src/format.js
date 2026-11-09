@@ -10,6 +10,23 @@ export function formatTime(iso) {
   return d.toISOString().replace("T", " ").replace(/\.\d+Z$/, " UTC").replace(/Z$/, " UTC");
 }
 
+// "2026-11-03T10:00:00Z" -> "just now", "40 s ago", "5 min ago", "3 h ago",
+// "15 days ago", or the date for anything older than a month. now is
+// Date.now().
+export function timeAgo(iso, now) {
+  if (!iso) return "time unknown";
+  const then = new Date(iso).getTime();
+  if (Number.isNaN(then)) return iso;
+  const s = Math.max(0, Math.round((now - then) / 1000));
+  if (s < 5) return "just now";
+  if (s < 60) return `${s} s ago`;
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+  if (s < 86400 * 2) return "yesterday";
+  if (s < 86400 * 31) return `${Math.floor(s / 86400)} days ago`;
+  return new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+}
+
 // What a step does and what makes it pass, e.g.
 // ["Read sense (D3)", "is high"]. The second is "" for steps that check
 // nothing.

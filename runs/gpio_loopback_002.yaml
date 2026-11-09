@@ -4,6 +4,42 @@
 preset: gpio_loopback
 station: uno-q-02
 started_at: '2026-10-19T09:20:47+00:00'
+health:
+  healthy: true
+  checked_at: '2026-10-19T09:20:45Z'
+  checks:
+  - check: node_up
+    target: executor
+    status: passed
+    detail: ready at http://127.0.0.1:8711
+  - check: node_up
+    target: monitor
+    status: passed
+    detail: ready at http://127.0.0.1:8712
+  - check: node_up
+    target: triage
+    status: passed
+    detail: ready at http://127.0.0.1:8713
+  - check: node_up
+    target: reasoner_reporter
+    status: passed
+    detail: ready at http://127.0.0.1:8714
+  - check: station_sensors
+    target: executor
+    status: passed
+    detail: 25.0 °C, ceiling 60.0 °C
+  - check: station_limits
+    target: executor
+    status: passed
+    detail: limits for station-1
+  - check: reference_sensor
+    target: monitor
+    status: passed
+    detail: 5 readings of station 3.3 V reference
+  - check: reference_sane
+    target: monitor
+    status: passed
+    detail: median 3.30 V, expected 3.3 ± 0.15 V
 readings:
 - step: read_high
   value: high
@@ -13,7 +49,9 @@ readings:
   time: '2026-10-19T09:20:47.030000+00:00'
 verdict:
   result: failed
-  evaluated_at: '2026-10-25T22:41:54.066496+00:00'
+  tag: DUT
+  tag_reason: the station passed its health check before the run
+  evaluated_at: '2026-11-03T18:37:28.190025+00:00'
   steps:
   - step: drive_high
     action: gpio_write

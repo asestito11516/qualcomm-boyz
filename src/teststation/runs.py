@@ -15,6 +15,12 @@ where and when, and the reading each measuring step took.
 and writes the result into the same file under "verdict", so the verdict
 is kept with the readings it was decided from.
 
+A run file also keeps the station health check taken just before the run
+(cluster/health.py) under "health". A failed run is tagged from it:
+station/setup if the station was unhealthy, DUT if it was healthy, and
+left untagged if no check was recorded. Readings from an unhealthy
+station are not trusted, so such a run fails whatever it read.
+
 Checking a run file happens in this order:
 
     1. read the file and parse the YAML
@@ -31,10 +37,12 @@ reviewed, also by writing into the run file.
 import os
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import yaml
-from pydantic import AwareDatetime, Field, ValidationError
+from pydantic import AwareDatetime, ValidationError, model_validator, Field
+
+from .cluster.health import DUT_TAG, STATION_TAG, STATUSES, problems
 
 from .loader import PresetError, _format_loc, _UniqueKeyLoader, load_preset
 from .schema import Name, _Model
@@ -69,16 +77,44 @@ class Reading(_Model):
 
 
 #####################################################
-# Who marked a run's failure report as reviewed, and when.
+# One check of the station health result.
 #
-# In:  by - the reviewer's name
-#      at - when they reviewed it; must include a timezone
-# Out: a checked review
+# In:  check  - which check, e.g. node_up or reference_sane
+#      target - the node it was about, e.g. monitor
+#      status - passed, failed, warning or not_checked
+#      detail - what was found, in words
+# Out: a checked health check
 #
 #####################################################
-class Review(_Model):
-    by: str = Field(min_length=1)
-    at: AwareDatetime
+class HealthCheck(_Model):
+    check: Name
+    target: str = ""
+    status: Literal[STATUSES]
+    detail: str = ""
+
+
+#####################################################
+# The station health check taken just before the run.
+#
+# In:  healthy    - true when no check failed
+#      checked_at - when the check was taken
+#      checks     - every check and its result
+# Out: a checked health result; rejects one whose healthy flag does not
+#      match its checks
+#
+#####################################################
+class Health(_Model):
+    healthy: bool
+    checked_at: AwareDatetime
+    checks: list[HealthCheck]
+
+    @model_validator(mode="after")
+    def _matches_checks(self):
+        failed = any(c.status == "failed" for c in self.checks)
+        if self.healthy == failed:
+            raise ValueError(f"healthy is {str(self.healthy).lower()} but "
+                             f"{'a check failed' if failed else 'no check failed'}")
+        return self
 
 
 #####################################################
@@ -237,22 +273,48 @@ def load_run(path, presets_dir="presets"):
 
 
 #####################################################
+# Decides who a failed run's failure belongs to, from its health check.
+#
+# In:  run - a Run from load_run that failed
+# Out: a pair (tag, reason): tag is "station/setup", "DUT" or None when
+#      there is no health check to decide it from
+#
+#####################################################
+def _tag(run):
+    if run.health is None:
+        return None, "no station health check was recorded, so this cannot be put on the station or the DUT"
+    if not run.health.healthy:
+        found = "; ".join(problems(run.health.model_dump(mode="json")))
+        return STATION_TAG, f"the station failed its health check before the run: {found}"
+    return DUT_TAG, "the station passed its health check before the run"
+
+
+#####################################################
 # Decides the verdict on a loaded run, without storing it.
 #
 # In:  run    - a Run from load_run
 #      preset - the Preset from load_run
 # Out: the verdict as a dict: result, evaluated_at (ISO 8601 text, UTC)
-#      and steps, as described at verdict.evaluate
+#      and steps, as described at verdict.evaluate. A failed run also
+#      has tag and tag_reason (see _tag); tag is left out when there is
+#      none.
 #
 #####################################################
 def judge_run(run, preset):
     readings = {reading.step: (reading.value, reading.time) for reading in run.readings}
     outcome = evaluate(preset, readings)
-    return {
-        "result": outcome["result"],
-        "evaluated_at": datetime.now(timezone.utc).isoformat(),
-        "steps": outcome["steps"],
-    }
+    verdict = {"result": outcome["result"]}
+    # Readings from an unhealthy station cannot be trusted either way.
+    if run.health is not None and not run.health.healthy:
+        verdict["result"] = "failed"
+    if verdict["result"] == "failed":
+        tag, reason = _tag(run)
+        if tag:
+            verdict["tag"] = tag
+        verdict["tag_reason"] = reason
+    verdict["evaluated_at"] = datetime.now(timezone.utc).isoformat()
+    verdict["steps"] = outcome["steps"]
+    return verdict
 
 
 #####################################################

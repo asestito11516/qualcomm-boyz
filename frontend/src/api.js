@@ -43,17 +43,23 @@ export const api = {
 
   stations: () => call("GET", "/api/stations"),
 
+  health: (fault) =>
+    call("GET", "/api/health" + (fault && fault !== "none" ? `?simulated_fault=${encodeURIComponent(fault)}` : "")),
+
+  dashboard: (n) => call("GET", `/api/dashboard?n=${encodeURIComponent(n)}`),
+
   cluster: () => call("GET", "/api/cluster"),
   actions: () => call("GET", "/api/cluster/actions"),
   classifierSuite: () => call("GET", "/api/cluster/classifier-suite"),
   runClassifierSuite: (cases) => call("POST", "/api/cluster/classifier-suite", { cases }),
   recordClassifierBaseline: () => call("POST", "/api/cluster/classifier-suite/baseline", {}),
   nodeResults: (role) => call("GET", `/api/cluster/${encodeURIComponent(role)}/results`),
-  submit: (action, args, runId, fault) =>
+  submit: (action, args, runId, fault, stationFault) =>
     call("POST", "/api/cluster/submit", {
       action,
       arguments: args,
       ...(runId ? { run_id: runId } : {}),
       ...(fault && fault !== "none" ? { simulated_fault: fault } : {}),
+      ...(stationFault && stationFault !== "none" ? { simulated_station_fault: stationFault } : {}),
     }),
 };

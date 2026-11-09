@@ -15,6 +15,12 @@ thin evidence gives low confidence: one bad reading cannot tell a defect
 from a glitch, and a wrong flag is worse than none. Below
 CONFIDENCE_THRESHOLD the answer is "unknown".
 
+Each answer also carries the tag from the station health check
+(cluster/health.py): station_setup is tagged station/setup, dut_defect
+and intermittent are tagged DUT, and pass and unknown are not tagged,
+so a setup problem is never reported as a product bug. A run whose
+pre-run health check failed is put on the station whatever it read.
+
 Deterministic rules rather than a model: fast enough for the Triage
 node's budget, and every result can be explained from its reasons.
 """
@@ -22,6 +28,8 @@ node's budget, and every result can be explained from its reasons.
 import math
 import statistics
 import time
+
+from .health import DUT_TAG, STATION_TAG, problems
 
 CATEGORIES = ("station_setup", "dut_defect", "intermittent")
 
@@ -40,6 +48,8 @@ UNKNOWN_PRIOR = 1.0
 RAIL_V = 0.05
 
 METHOD = "rule_scoring_v1"
+
+TAGS = {"station_setup": STATION_TAG, "dut_defect": DUT_TAG, "intermittent": DUT_TAG}
 
 
 def _finite(value):
@@ -64,6 +74,12 @@ def _evidence(payload):
     def add(category, weight, reason):
         weights[category] += weight
         reasons.append({"category": category, "weight": weight, "reason": reason})
+
+    # The pre-run health check, when the run carries one.
+    health = payload.get("health")
+    healthy = isinstance(health, dict) and health.get("healthy") is True
+    if health is not None and not healthy:
+        add("station_setup", 3.0, "the station failed its pre-run health check: " + "; ".join(problems(health)))
 
     if not isinstance(payload.get("execution"), dict):
         add("station_setup", 3.0, "the executor recorded no execution evidence")
@@ -97,6 +113,9 @@ def _evidence(payload):
             reason = "every reading was 0 V: no signal (open connection, unpowered DUT, or output stuck low)"
             add("station_setup", 2.0, reason)
             add("dut_defect", 2.0, reason)
+            if healthy:
+                add("dut_defect", 1.0, "the station read its own reference correctly just before the run, "
+                                       "so the probe was connected")
         elif any(v < -0.5 or v > 2 * high for v in readings):
             add("station_setup", 3.0,
                 "readings are outside anything the circuit could produce, which points at the measurement path")
@@ -120,7 +139,8 @@ def classify(payload, threshold=CONFIDENCE_THRESHOLD, budget_ms=LATENCY_BUDGET_M
     Classifies one run from the evidence the earlier roles put in its
     payload. Returns a dict with the result ("pass" or "fail"), the
     classification ("pass", a category, or "unknown"), the confidence
-    (0 to 1), the best guess (None when categories tie), every
+    (0 to 1), the best guess (None when categories tie), the tag
+    ("station/setup", "DUT", or None when not tagged), every
     category's score, the reasons, and the time taken against the
     latency budget.
     """
@@ -146,6 +166,7 @@ def classify(payload, threshold=CONFIDENCE_THRESHOLD, budget_ms=LATENCY_BUDGET_M
         "classification": classification,
         "confidence": round(confidence, 3),
         "best_guess": best,
+        "tag": TAGS.get(classification),
         "threshold": threshold,
         "scores": scores,
         "reasons": reasons,

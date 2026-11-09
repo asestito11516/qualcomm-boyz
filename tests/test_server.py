@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from teststation.cluster.contract import ROLES
 from teststation.cluster.node import Node, handler_for
 from teststation.safety import load_limits
 from teststation.server import create_app
@@ -47,7 +48,7 @@ def executor(folders):
     node = Node("executor", str(folders / "executor.sqlite3"), {},
                 load_limits(folders / "config" / "stations" / "station_1.json"))
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler_for(node))
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread = threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True)
     thread.start()
     port = server.server_address[1]
     config = {"executor": {"host": "127.0.0.1", "port": port},
@@ -58,6 +59,27 @@ def executor(folders):
     server.shutdown()
     server.server_close()
     node.db.close()
+
+
+@pytest.fixture
+def cluster(folders):
+    """All four roles as real nodes, written into the copied cluster.json;
+    yields the nodes by role."""
+    nodes, servers = {}, []
+    for role in ROLES:
+        nodes[role] = Node(role, str(folders / f"{role}.sqlite3"), {},
+                           load_limits(folders / "config" / "stations" / "station_1.json"))
+        server = ThreadingHTTPServer(("127.0.0.1", 0), handler_for(nodes[role]))
+        threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True).start()
+        servers.append(server)
+    config = {role: {"host": "127.0.0.1", "port": server.server_address[1]} for role, server in zip(ROLES, servers)}
+    (folders / "config" / "cluster.json").write_text(json.dumps(config))
+    yield nodes
+    for server in servers:
+        server.shutdown()
+        server.server_close()
+    for node in nodes.values():
+        node.db.close()
 
 
 # Presets
@@ -189,9 +211,11 @@ def test_action_policy(client):
     body = client.get("/api/cluster/actions").get_json()
     assert body["policy"]["start_hardware"]["tier"] == 3
     assert "intermittent" in body["simulated_faults"]
+    assert "reference_drift" in body["simulated_station_faults"]
 
 
-def test_submit_reaches_executor(client, executor):
+def test_submit_reaches_executor(client, cluster):
+    executor = cluster["executor"]
     response = client.post("/api/cluster/submit", json={
         "run_id": "web-test", "action": "set_output",
         "arguments": {"pin": 3, "voltage_v": 3.0, "current_a": 0.01}})
@@ -202,9 +226,13 @@ def test_submit_reaches_executor(client, executor):
     [row] = client.get("/api/cluster/executor/results").get_json()
     assert row["message_id"] == body["message_id"]
     assert row["state"] == "done"
+    # The health check taken before the run travels with it.
+    assert body["health"]["healthy"] is True
+    assert row["payload"]["health"] == body["health"]
 
 
-def test_submit_passes_simulated_fault(client, executor):
+def test_submit_passes_simulated_fault(client, cluster):
+    executor = cluster["executor"]
     response = client.post("/api/cluster/submit", json={
         "action": "simulate_dut", "arguments": {}, "simulated_fault": "intermittent"})
     assert response.status_code == 202
@@ -217,6 +245,46 @@ def test_submit_rejects_unknown_fault(client, executor):
     response = client.post("/api/cluster/submit", json={
         "action": "simulate_dut", "arguments": {}, "simulated_fault": "meltdown"})
     assert response.status_code == 400
+
+
+def test_submit_is_blocked_when_a_node_is_down(client, executor):
+    # The monitor is offline in this fixture.
+    response = client.post("/api/cluster/submit", json={"run_id": "web-down", "action": "simulate_dut"})
+    assert response.status_code == 409
+    body = response.get_json()
+    assert body["tag"] == "station/setup" and body["health"]["healthy"] is False
+    assert any(p.startswith("node_up (monitor)") for p in body["problems"])
+    assert "Run blocked" in body["error"]
+    # The executor still keeps a record, and runs nothing.
+    assert body["recorded"] is True
+    executor.tick()
+    [row] = client.get("/api/cluster/executor/results").get_json()
+    assert row["state"] == "blocked" and row["payload"]["health"] == body["health"]
+    assert "execution" not in row["payload"]
+
+
+def test_submit_is_blocked_by_simulated_station_fault(client, cluster):
+    response = client.post("/api/cluster/submit", json={
+        "action": "simulate_dut", "simulated_station_fault": "reference_drift"})
+    assert response.status_code == 409
+    assert any("out of calibration" in p for p in response.get_json()["problems"])
+    cluster["executor"].tick()
+    [row] = client.get("/api/cluster/executor/results").get_json()
+    assert row["state"] == "blocked"
+
+
+def test_submit_rejects_unknown_station_fault(client, cluster):
+    response = client.post("/api/cluster/submit", json={
+        "action": "simulate_dut", "simulated_station_fault": "meltdown"})
+    assert response.status_code == 400
+
+
+def test_health_address(client, cluster):
+    body = client.get("/api/health").get_json()
+    assert body["healthy"] is True and body["problems"] == []
+    body = client.get("/api/health?simulated_fault=overheated").get_json()
+    assert body["healthy"] is False and body["problems"][0].startswith("station_sensors (executor)")
+    assert client.get("/api/health?simulated_fault=meltdown").status_code == 400
 
 
 def test_offline_node_results_is_502(client, executor):

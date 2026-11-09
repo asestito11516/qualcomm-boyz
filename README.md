@@ -61,6 +61,7 @@ from the repository root.
 | `teststation serve` | Web app at http://127.0.0.1:8000. | [below](#web-app) |
 | `teststation node --role ROLE [--limits FILE]` | Run one node of the four-role cluster. | [cluster.md](docs/cluster.md) |
 | `teststation cluster-demo` | Start four local nodes and check delivery and restart recovery. | [cluster.md](docs/cluster.md#run-and-verify) |
+| `teststation health` | Run the pre-run station health check; exit 1 if unhealthy. | [cluster.md](docs/cluster.md#station-health-check-scrum-19) |
 | `teststation classifier-suite FILE [--output FILE]` | Score labeled classifier cases and save a results table and metrics. | [cluster.md](docs/cluster.md#classifier-suite-scoring) |
 | `teststation approve DB MESSAGE_ID` | Operator approval for a tier 3 action. Local shell only. | [cluster.md](docs/cluster.md#action-permissions-scrum-21) |
 | `teststation safety-demo [--limits FILE]` | Interactive station safety limits demo. | [safety.md](docs/safety.md) |
@@ -76,10 +77,11 @@ teststation serve            # then open http://127.0.0.1:8000
 
 | Page | What you can do |
 | --- | --- |
+| Dashboard | Station status for the operator, refreshed every 3 seconds: nodes online, station health, what's running and which step it is on, the last 5/10/20 verdicts (cluster runs and run files, with their station/setup or DUT tag), and a "Needs you" list (approvals with the command to run, an unhealthy station, runs stopped by an error). |
 | Overview | Counts of presets, runs, online nodes and stations, and a list of what needs attention (invalid files, failed runs, stale or unstored verdicts). |
 | Presets | Browse presets, their steps, limits, runs and validity checks. Edit, duplicate or create a preset in a YAML editor that re-checks as you type and only saves a valid preset. |
-| Runs | Filter runs by result, see each step's verdict and the out-of-range readings, store verdicts (one run or all), and export a run's failure report as Markdown. |
-| Cluster | See which nodes are up, send a run to the executor (any client action, with its policy tier and bounds shown, and optionally a simulated fault), and follow what each node processed, including the triage category and confidence. |
+| Runs | Filter runs by result or by tag (station/setup or DUT), see each step's verdict, the out-of-range readings and the station health check taken before the run, and store verdicts (one run or all). |
+| Cluster | See which nodes are up and the station's health, send a run to the executor (any client action, with its policy tier and bounds shown, and optionally a simulated DUT or station fault; an unhealthy station blocks the run with the reason), and follow what each node processed, including the triage category, confidence and station/setup or DUT tag. |
 | Stations | Each station's safety limits. |
 
 On **Cluster**, the **Classifier accuracy** panel runs a labeled demo suite,
@@ -94,6 +96,13 @@ with the `teststation approve` command to run. The web app cannot approve
 anything: by design, approval needs a local operator shell (see
 [cluster.md](docs/cluster.md#action-permissions-scrum-21)). The server has
 no login, so keep it on a trusted lab network.
+
+The dashboard runs on the cluster itself: `teststation serve` on the
+machine (or UNO Q) that can reach the nodes, nothing else to install.
+To open it from a laptop on the lab network, serve with
+`--host 0.0.0.0` and browse to `http://<that machine>:8000/dashboard`.
+Its data comes from `GET /api/dashboard?n=10`
+(`src/teststation/dashboard.py`).
 
 `teststation serve` serves the last `npm run build`. While changing the app,
 run Flask and the Vite dev server side by side; Vite reloads on every save
@@ -124,6 +133,11 @@ client ──▶ Executor ──▶ Monitor ──▶ Triage ──▶ Reasoner/
   a fixed path, each with its own durable SQLite inbox and outbox. Every
   action is checked against `cluster/action_policy.json` (tier 1 automatic,
   tier 2 bounded, tier 3 needs a human approval).
+- **Station health** (`cluster/health.py`): before every run, checks the
+  nodes are up, the sensors respond and the reference reading is sane.
+  An unhealthy station blocks the run, and every failure is tagged
+  `station/setup` or `DUT`
+  ([cluster.md](docs/cluster.md#station-health-check-scrum-19)).
 - **Triage** (`cluster/classifier.py`): sorts each failed run into
   station/setup, DUT defect or intermittent with a confidence score, and
   answers "unknown" below a threshold instead of guessing

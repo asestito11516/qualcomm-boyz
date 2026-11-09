@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 
 import { api } from "../api.js";
-import { Badge, Callout, Card, Checks, ErrorBox, Spinner } from "../components.jsx";
+import { Badge, Callout, Card, Checks, ErrorBox, Icon, PageHeader, Spinner } from "../components.jsx";
 
 const STARTER = `schema_version: 1
 id: my_test
@@ -143,26 +143,26 @@ export default function PresetEditor() {
 
   return (
     <>
-      <header className="page-head">
-        <div>
-          <p className="crumbs muted small">
-            <Link to="/presets">Presets</Link> / {isNew ? "New preset" : editingId}
-          </p>
-          <h1>{isNew ? "New preset" : `Edit ${editingId}`}</h1>
-        </div>
-        <div className="actions">
-          <button type="button" className="button"
-            onClick={() => navigate(isNew ? "/presets" : `/presets/${editingId}`)}>
-            Cancel
-          </button>
-          <button type="button" className="button primary" disabled={!canSave} onClick={save}>
-            {saving ? "Saving…" : "Save"}
-          </button>
-        </div>
-      </header>
+      <PageHeader
+        crumbs={<><Link to="/presets">Presets</Link> / {isNew ? "New preset" : editingId}</>}
+        title={isNew ? "New preset" : `Edit ${editingId}`}
+        subtitle="Checks update as you type. Saving unlocks once every check passes."
+        actions={
+          <>
+            <button type="button" className="button"
+              onClick={() => navigate(isNew ? "/presets" : `/presets/${editingId}`)}>
+              Cancel
+            </button>
+            <button type="button" className="button primary" disabled={!canSave} onClick={save}>
+              <Icon name="check" size={16} />{saving ? "Saving…" : "Save"}
+            </button>
+          </>
+        }
+      />
 
       <div className="editor-layout">
         <Card
+          icon="edit"
           title="YAML"
           className="editor-card"
           actions={result && (
@@ -188,7 +188,7 @@ export default function PresetEditor() {
             aria-label="Preset YAML"
           />
         </Card>
-        <Card title="Validity checks" className="checks-card">
+        <Card icon="shield" title="Validity checks" className="checks-card">
           {clash && <Callout tone="bad">A preset with id <code>{targetId}</code> already exists. Choose another id.</Callout>}
           <ErrorBox error={saveError} />
           {!result ? (
@@ -196,9 +196,9 @@ export default function PresetEditor() {
           ) : (
             <>
               {result.valid ? (
-                <Callout tone="good">{dirty ? "Valid. Ready to save." : "Valid. No unsaved changes."}</Callout>
+                <Callout tone="good" title="Valid">{dirty ? "Ready to save." : "No unsaved changes."}</Callout>
               ) : (
-                <Callout tone="bad">Not valid yet. Saving is disabled until every check passes.</Callout>
+                <Callout tone="bad" title="Not valid yet">Saving is disabled until every check passes.</Callout>
               )}
               {result.checks.length > 0 && <Checks checks={result.checks} />}
               {result.checks.length === 0 && result.errors.map((e, i) => <p key={i} className="problem">{e}</p>)}
