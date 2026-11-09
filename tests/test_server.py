@@ -173,6 +173,15 @@ def test_evaluate_unknown_run_is_404(client):
     assert client.post("/api/runs/..%2Fpyproject.toml/evaluate").status_code in (404, 405)
 
 
+def test_report_downloads_as_markdown(client):
+    response = client.get("/api/runs/i2c_sensor_read_002.yaml/report")
+    assert response.status_code == 200
+    assert response.mimetype == "text/markdown"
+    assert 'filename="i2c_sensor_read_002_report.md"' in response.headers["Content-Disposition"]
+    assert response.get_data(as_text=True).startswith("# Failure report: I2C sensor read")
+    assert client.get("/api/runs/nope.yaml/report").status_code == 404
+
+
 def test_evaluate_all(client):
     results = client.post("/api/runs/evaluate").get_json()
     assert len(results) == 5

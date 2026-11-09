@@ -1,0 +1,5 @@
+{
+  "station_id": "station-2",
+  "device": "loopback-board-b",
+  "pins": {"drive": "D4", "sense": "D5"}
+}

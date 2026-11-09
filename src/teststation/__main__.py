@@ -6,6 +6,8 @@ does the work; it holds no logic of its own.
 
     python -m teststation validate [FILES OR FOLDERS...]
     python -m teststation evaluate [FILES OR FOLDERS...] [--presets DIR]
+    python -m teststation report RUN_FILE [--presets DIR] [--output FILE]
+    python -m teststation review RUN_FILE --by NAME [--presets DIR]
     python -m teststation serve [--presets DIR] [--runs DIR] [--config DIR] [--host HOST] [--port PORT]
     python -m teststation node --role ROLE [--config FILE] [--data-dir DIR] [--limits FILE]
     python -m teststation cluster-demo
@@ -21,7 +23,8 @@ import sys
 from pathlib import Path
 
 from .loader import PresetError, load_preset
-from .runs import RunError, record_verdict
+from .report import build_report
+from .runs import RunError, load_run, mark_reviewed, record_verdict
 
 
 #####################################################
@@ -125,6 +128,55 @@ def _evaluate(args):
 
 
 #####################################################
+# Handles the "report" command: writes one run's failure report as
+# Markdown, to a file or to the screen.
+#
+# In:  args - the parsed command line; args.path is the run file,
+#             args.presets is where to find the presets, and
+#             args.output is the file to write (None means print it)
+# Out: the exit code: 0 if the report was written, 1 if the run file
+#      could not be loaded
+#
+#####################################################
+def _report(args):
+    try:
+        run, preset = load_run(args.path, args.presets)
+    except RunError as e:
+        print(e, file=sys.stderr)
+        return 1
+    text = build_report(args.path.as_posix(), run, preset)
+    if args.output is None:
+        print(text, end="")
+    else:
+        # Written by Python rather than with ">" so it is always UTF-8, even
+        # in PowerShell.
+        args.output.write_text(text, encoding="utf-8")
+        print(f"{args.path}: report written to {args.output}")
+    return 0
+
+
+#####################################################
+# Handles the "review" command: marks one run's failure report as
+# reviewed, so it is no longer a draft.
+#
+# In:  args - the parsed command line; args.path is the run file,
+#             args.by is the reviewer's name, and args.presets is where
+#             to find the presets
+# Out: the exit code: 0 if the review was stored, 1 if the run file
+#      could not be loaded
+#
+#####################################################
+def _review(args):
+    try:
+        review = mark_reviewed(args.path, args.by, args.presets)
+    except RunError as e:
+        print(e, file=sys.stderr)
+        return 1
+    print(f"{args.path}: reviewed by {review.by}")
+    return 0
+
+
+#####################################################
 # Handles the "serve" command: starts the web app and runs until
 # Ctrl+C.
 #
@@ -195,6 +247,18 @@ def main(argv=None):
     )
     evaluate.add_argument("--presets", type=Path, default=Path("presets"))
     evaluate.set_defaults(func=_evaluate)
+
+    report = sub.add_parser("report", help="write a run's failure report as Markdown")
+    report.add_argument("path", type=Path, help="the run file")
+    report.add_argument("--presets", type=Path, default=Path("presets"))
+    report.add_argument("--output", "-o", type=Path, help="file to write (default: print it)")
+    report.set_defaults(func=_report)
+
+    review = sub.add_parser("review", help="mark a run's failure report as reviewed")
+    review.add_argument("path", type=Path, help="the run file")
+    review.add_argument("--by", required=True, help="the reviewer's name")
+    review.add_argument("--presets", type=Path, default=Path("presets"))
+    review.set_defaults(func=_review)
 
     serve = sub.add_parser("serve", help="run the web app (presets, runs, stations, cluster)")
     serve.add_argument("--presets", type=Path, default=Path("presets"))

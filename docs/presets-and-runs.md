@@ -3,8 +3,9 @@
 The **preset format** (the YAML files that describe a test, and the
 validator that checks them), **limit evaluation** (comparing a run's
 readings with its preset to give a pass/fail verdict), and the Presets and
-Runs pages of the web app. Code: `src/teststation/` (`loader.py`,
-`schema.py`, `runs.py`, `verdict.py`, `server.py`) and `frontend/`. Setup is
+Runs pages of the web app, and **failure reports**. Code:
+`src/teststation/` (`loader.py`, `schema.py`, `runs.py`, `verdict.py`,
+`report.py`, `server.py`) and `frontend/`. Setup is
 in the [top-level README](../README.md).
 
 ## Using presets
@@ -109,6 +110,7 @@ report: [sense_when_high]
 | `limits` | yes | What the test is allowed to touch (below). |
 | `steps` | yes | One or more steps, run in order. |
 | `report` | yes | One or more measurement names to show in results. |
+| `metrics` | no | Domain metrics each run records, such as a cycle number or capacity (below). |
 
 ### `connections`
 
@@ -129,6 +131,25 @@ report: [sense_when_high]
 `voltage` and `max_reruns` are recorded for the station to enforce when it
 runs the test. No current action sets or measures a voltage, so the
 validator only checks that `min` is not above `max`.
+
+### `metrics`
+
+Map of name to a domain metric: a value the station records with each run
+that belongs to no step and has no pass rule, such as a cycle number,
+battery capacity, motor speed or torque. Each run gives the values under its
+own `metrics`, and the [failure report](#failure-reports) lists every
+declared metric.
+
+| Field | Meaning |
+| --- | --- |
+| `unit` | Optional, shown next to the value, e.g. `mAh`. |
+| `description` | Optional, what the metric is. |
+
+```yaml
+metrics:
+  cycle_number: { description: Charge cycles so far }
+  capacity: { unit: mAh }
+```
 
 ### Steps
 
@@ -222,9 +243,14 @@ readings:
 | --- | --- | --- |
 | `preset` | yes | Id of the preset that was run. It must exist in `presets/` and be valid. |
 | `station` | no | Which station ran it. |
+| `firmware` | no | Firmware/build version of the device under test. |
 | `started_at` | no | When the run started. |
+| `health` | no | Station health when it ran, as name: value, e.g. `board_temp_c: 41.2`. |
+| `metrics` | no | Value of each domain metric, by name. Every name must be declared in the preset's `metrics`. |
 | `readings` | yes | One entry per reading taken, in any order. |
+| `logs` | no | Log lines to quote in the failure report. |
 | `verdict` | no | Written by `teststation evaluate`; leave it out. |
+| `review` | no | Written by `teststation review`; leave it out. |
 
 Each reading has the `step` id that took it, the `value`, and the `time` it
 was taken. Times must include a timezone, e.g. a trailing `Z` for UTC. The
@@ -238,7 +264,8 @@ value is what the hardware gave:
 
 A run file is rejected, rather than given a verdict, if a reading names a step
 the preset does not have, a step that takes no reading (`gpio_write`,
-`delay`), or a step that already has a reading in the run.
+`delay`), or a step that already has a reading in the run, or if it gives a
+metric the preset does not declare.
 
 ### The verdict
 
@@ -259,3 +286,36 @@ maximum of 35 degC`.
 Running `evaluate` again replaces the stored verdict. If a preset is edited
 after its runs were evaluated, the web app marks each stored verdict that
 would now come out differently, so you know to run `evaluate` again.
+
+## Failure reports
+
+A failure report holds everything a developer needs to reproduce a run
+without asking for a re-run. It is built from the run file and its preset
+each time, as Markdown:
+
+```bash
+python -m teststation report runs/i2c_sensor_read_002.yaml              # print it
+python -m teststation report runs/i2c_sensor_read_002.yaml -o report.md # save it
+```
+
+| Section | From |
+| --- | --- |
+| Status | `DRAFT` until someone runs `teststation review`, then who reviewed it and when. |
+| Summary | Result, preset, station, `firmware` and times. |
+| Measurements vs limits | Each measuring step's expected value, actual value, status, time and note. |
+| Domain metrics | Every metric the preset declares, with the run's value or "not recorded". |
+| Steps to reproduce | Load the firmware, wire the connections, then each step in words with its pin, address and pass rule. |
+| Preset parameters | The preset's connections and limits. |
+| Station health | The run's `health`. |
+| Log excerpts | The run's `logs`. |
+
+Once a person has checked the report, mark it reviewed. This writes their
+name and the time into the run file under `review`; marking it again
+replaces the earlier review, and `teststation evaluate` keeps it.
+
+```bash
+python -m teststation review runs/i2c_sensor_read_002.yaml --by "Wilson Noll"
+```
+
+From Python: `build_report(name, run, preset)` returns the Markdown and
+`mark_reviewed(path, by)` stores the review.

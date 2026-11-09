@@ -9,7 +9,8 @@ without knowing which file inside the package each name lives in.
 """
 
 from .loader import CHECKS, PresetError, check_preset, load_preset, scan_presets
-from .runs import Run, RunError, judge_run, load_run, record_verdict, scan_runs
+from .report import build_report
+from .runs import Run, RunError, judge_run, load_run, mark_reviewed, record_verdict, scan_runs
 from .schema import Preset
 from .verdict import evaluate
 
@@ -20,11 +21,13 @@ __all__ = [
     "PresetError",
     "Run",
     "RunError",
+    "build_report",
     "check_preset",
     "evaluate",
     "judge_run",
     "load_preset",
     "load_run",
+    "mark_reviewed",
     "record_verdict",
     "scan_presets",
     "scan_runs",
