@@ -11,6 +11,9 @@ const TONE = {
   pass: "good", dut_defect: "bad", station_setup: "warn", intermittent: "warn", unknown: "neutral",
   warning: "warn", blocked: "warn", healthy: "good", unhealthy: "bad",
   "station/setup": "warn", DUT: "bad", untagged: "neutral",
+  // Audit log outcomes (src/teststation/audit.py).
+  approved: "good", authorized: "info", approval_required: "warn",
+  denied_bounds: "bad", denied_unknown: "bad",
 };
 
 export const toneOf = (status) => TONE[status] ?? "neutral";

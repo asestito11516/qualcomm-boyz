@@ -3,14 +3,16 @@
 // A run is only sent when the station passes its health check; otherwise
 // it is blocked with the reason, tagged station/setup. Tier 3 actions are shown
 // waiting for approval with the shell command to approve them; the
-// browser cannot approve anything (see docs/cluster.md).
+// browser cannot approve anything (see docs/cluster.md). The audit log at
+// the bottom shows who did what in each run, and who approved it.
 import { useEffect, useMemo, useState } from "react";
 
 import { api } from "../api.js";
 import {
   Badge, Callout, Card, CommandLine, ErrorBox, HealthChecks, Icon, NodePipeline, PageHeader, ROLE_LABEL, Spinner,
-  TagBadge, humanize,
+  Table, TagBadge, humanize,
 } from "../components.jsx";
+import { formatTime } from "../format.js";
 import { useApi } from "../useApi.js";
 import ClassifierSuite from "./ClassifierSuite.jsx";
 
@@ -340,9 +342,11 @@ function ResultRow({ role, row, open, onToggle }) {
           <td colSpan={4}>
             <p className="small">
               Approve only from a trusted local shell on the executor's machine. The command shows the
-              stored request and asks you to type APPROVE:
+              stored request and asks you to type APPROVE. Replace YOUR_NAME with your name; it is
+              recorded as the approver in the audit log:
             </p>
-            <CommandLine command={`teststation approve data/nodes/executor.sqlite3 ${row.message_id}`} />
+            <CommandLine
+              command={`teststation approve data/nodes/executor.sqlite3 ${row.message_id} --by YOUR_NAME`} />
           </td>
         </tr>
       )}
@@ -360,6 +364,62 @@ function ResultRow({ role, row, open, onToggle }) {
         </tr>
       )}
     </>
+  );
+}
+
+// The audit log (SCRUM-31): every action each node took, every human
+// approval, and who approved what, merged from all nodes by time. Read
+// only; it can be filtered by run and by approver, and exported as CSV
+// with the same filters.
+function AuditLog() {
+  const [run, setRun] = useState("");
+  const [approver, setApprover] = useState("");
+  // Spaces around a pasted id or name would match nothing.
+  const filters = [run.trim(), approver.trim()];
+  const audit = useApi(() => api.audit(...filters), { interval: 2000, deps: filters });
+  const entries = audit.data?.entries ?? [];
+  const unreachable = audit.data?.unreachable ?? [];
+
+  return (
+    <Card title="Audit log" actions={
+      // A link, not a fetch: "download" makes the browser save the file.
+      <a className="button" href={api.auditCsvUrl(...filters)} download>Export CSV</a>
+    }>
+      <div className="form audit-filters">
+        <label>
+          <span>Run id</span>
+          <input value={run} onChange={(e) => setRun(e.target.value)} placeholder="every run" />
+        </label>
+        <label>
+          <span>Approver</span>
+          <input value={approver} onChange={(e) => setApprover(e.target.value)} placeholder="anyone" />
+        </label>
+      </div>
+      <ErrorBox error={audit.error} />
+      {unreachable.length > 0 && (
+        <Callout tone="warn">
+          Not shown, because these nodes are offline: {unreachable.map((r) => ROLE_LABEL[r] ?? r).join(", ")}.
+        </Callout>
+      )}
+      {audit.loading && !audit.data ? (
+        <Spinner />
+      ) : (
+        <Table
+          headers={["Time", "Run", "Actor", "Action", "Tier", "Outcome", "Approver"]}
+          empty={run || approver ? "No entries match these filters." : "Nothing recorded yet."}
+          // Newest first, like the processed messages above.
+          rows={[...entries].reverse().map((e) => [
+            <span className="small">{formatTime(e.ts)}</span>,
+            <code>{e.run_id}</code>,
+            <>{e.actor} <span className="muted small">{ROLE_LABEL[e.actor_name] ?? e.actor_name}</span></>,
+            <code>{e.action}</code>,
+            e.tier ?? "",
+            <Badge status={e.outcome}>{e.outcome.replaceAll("_", " ")}</Badge>,
+            e.approver ?? "",
+          ])}
+        />
+      )}
+    </Card>
   );
 }
 
@@ -405,6 +465,7 @@ export default function Cluster() {
               <Results roles={cluster.data.roles} nodes={nodes} />
             </Card>
           </div>
+          <AuditLog />
         </>
       )}
       <ClassifierSuite />

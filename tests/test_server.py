@@ -293,6 +293,59 @@ def test_offline_node_results_is_502(client, executor):
     assert "not reachable" in response.get_json()["error"]
 
 
+# Audit log (SCRUM-31)
+
+
+# Runs are submitted to the full cluster: the pre-run health check
+# (SCRUM-19) blocks a run unless every node is up.
+def test_audit_lists_and_filters_entries(client, cluster):
+    executor = cluster["executor"]
+    for run_id in ("web-a", "web-b"):
+        client.post("/api/cluster/submit", json={"run_id": run_id, "action": "simulate_dut", "arguments": {}})
+    executor.tick()
+    executor.orchestrator.audit.record("web-a", "human", "start_hardware", "approved", approver="alice")
+
+    body = client.get("/api/audit").get_json()
+    assert [(e["run_id"], e["outcome"]) for e in body["entries"]] == [
+        ("web-a", "authorized"), ("web-a", "completed"),
+        ("web-b", "authorized"), ("web-b", "completed"),
+        ("web-a", "approved"),
+    ]
+    assert body["unreachable"] == []
+    assert {e["run_id"] for e in client.get("/api/audit?run=web-b").get_json()["entries"]} == {"web-b"}
+    [entry] = client.get("/api/audit?run=web-a&approver=alice").get_json()["entries"]
+    assert (entry["actor"], entry["approver"]) == ("human", "alice")
+    # Empty filters (as the page sends before anything is typed) mean "all".
+    assert len(client.get("/api/audit?run=&approver=").get_json()["entries"]) == 5
+
+
+def test_audit_exports_filtered_csv(client, cluster):
+    executor = cluster["executor"]
+    client.post("/api/cluster/submit", json={"run_id": "web-a", "action": "simulate_dut", "arguments": {}})
+    client.post("/api/cluster/submit", json={"run_id": "web-b", "action": "simulate_dut", "arguments": {}})
+    executor.tick()
+    response = client.get("/api/audit/export?run=web-a")
+    assert response.status_code == 200
+    assert response.mimetype == "text/csv"
+    assert 'filename="audit_log.csv"' in response.headers["Content-Disposition"]
+    lines = response.get_data(as_text=True).splitlines()
+    assert lines[0].startswith("ts,run_id,actor,")
+    assert len(lines) == 3 and all(",web-a," in line for line in lines[1:])
+
+
+def test_audit_names_offline_nodes(client, executor):
+    # The monitor in the executor fixture's cluster.json is not running, so
+    # the page can warn that the log may be incomplete.
+    body = client.get("/api/audit").get_json()
+    assert body == {"entries": [], "unreachable": ["monitor"]}
+
+
+def test_audit_cannot_be_written_from_the_browser(client, executor):
+    for method in ("post", "put", "delete"):
+        response = getattr(client, method)("/api/audit", json={"outcome": "approved"})
+        assert response.status_code in (404, 405)
+
+
 def test_no_approval_address(client, executor):
     # Tier 3 approvals happen only in a local shell (teststation approve).
     for method in ("post", "put"):

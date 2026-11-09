@@ -164,6 +164,37 @@ callbacks or expose the operator command as an agent tool.
 Tests include forged LLM approval/tier claims, blocked adapter invocation,
 unknown actions, reversible bounds/auditing, and approval replay after restart.
 
+## Audit log (SCRUM-31)
+
+`teststation/audit.py` keeps an append-only `audit_log` table in each node's
+database: one entry per action, decision and approver, with `ts` (UTC),
+`run_id`, `actor` (`agent` or `human`), `actor_name`, `action`, `tier`,
+`outcome`, `approver` and `message_id`. SQLite triggers abort any `UPDATE` or
+`DELETE` on the table.
+
+- The orchestrator logs every tier check, execution and failure as the
+  agent (node role) that handled the message.
+- `teststation approve ... --by NAME` logs the human approval (default name:
+  the logged-in user). The tier 3 action it allows is then logged with that
+  approver, so filtering by approver shows the approval and what it led to.
+- `RunStateMachine(run_id, audit=AuditLog(db))` logs every run-state change
+  or rejected action, which covers retries (`retry`, `rerun`), approvals
+  (`request_approval`, `approved`, `rejected`) and safe-holds (`safe_hold`,
+  `report_incident`). Pass `actor="human", name=NAME` for a person's decision.
+
+Export as CSV, merging several nodes' databases by time:
+
+```bash
+teststation audit data/nodes/*.sqlite3 --run RUN_ID --approver alice -o audit.csv
+```
+
+The web app's Cluster page shows the same log in an "Audit log" card, read
+from each node's `GET /audit` through `GET /api/audit`. It has run and approver
+filters and an "Export CSV" button (`GET /api/audit/export`). The browser can
+only read the log.
+
+The older `action_audit` table is still written for existing callers.
+
 ## Station safety limits
 
 Executor actions that touch DUT pins (`read_pin`, `set_output`) pass two

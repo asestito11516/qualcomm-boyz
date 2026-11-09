@@ -69,6 +69,11 @@ class Node:
                             "state": state, "payload": json.loads(result) if result else None, "error": error})
         return results
 
+    def audit(self, run_id=None, approver=None):
+        # SCRUM-31: this node's audit log entries, read-only, for the web app.
+        with self.lock:
+            return self.orchestrator.audit.entries(run_id, approver)
+
     def tick(self):
         with self.lock:
             pending = self.db.execute("SELECT id,body FROM inbox WHERE state='pending'").fetchall()
@@ -136,6 +141,8 @@ def handler_for(node):
 
         def do_GET(self):
             url = urllib.parse.urlsplit(self.path)
+            # /audit takes optional ?run=...&approver=... filters.
+            query = {key: values[0] for key, values in urllib.parse.parse_qs(url.query).items()}
             if url.path == "/health":
                 self.reply(200, {"role": node.role, "status": "ready"})
             elif url.path == "/selftest":
@@ -147,6 +154,8 @@ def handler_for(node):
                     self.reply(400, {"error": str(exc)})
             elif self.path == "/results":
                 self.reply(200, node.results())
+            elif url.path == "/audit":
+                self.reply(200, node.audit(query.get("run"), query.get("approver")))
             else:
                 self.reply(404, {"error": "not found"})
 

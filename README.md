@@ -30,6 +30,7 @@ src/teststation/
 ├── loader.py schema.py      preset format and validator
 ├── runs.py verdict.py       run files and pass/fail verdicts
 ├── report.py                developer-ready failure reports (Markdown)
+├── audit.py                 append-only audit log of actions and approvals
 ├── server.py                Flask API, and serves the built web app
 ├── cluster/                 UNO Q node roles, message contract, action tiers
 ├── safety/                  per-station safety limits and safe executor
@@ -63,7 +64,8 @@ from the repository root.
 | `teststation cluster-demo` | Start four local nodes and check delivery and restart recovery. | [cluster.md](docs/cluster.md#run-and-verify) |
 | `teststation health` | Run the pre-run station health check; exit 1 if unhealthy. | [cluster.md](docs/cluster.md#station-health-check-scrum-19) |
 | `teststation classifier-suite FILE [--output FILE]` | Score labeled classifier cases and save a results table and metrics. | [cluster.md](docs/cluster.md#classifier-suite-scoring) |
-| `teststation approve DB MESSAGE_ID` | Operator approval for a tier 3 action. Local shell only. | [cluster.md](docs/cluster.md#action-permissions-scrum-21) |
+| `teststation approve DB MESSAGE_ID [--by NAME]` | Operator approval for a tier 3 action. Local shell only. | [cluster.md](docs/cluster.md#action-permissions-scrum-21) |
+| `teststation audit DB... [--run ID] [--approver NAME] [-o FILE]` | Export the audit log of agent actions and approvals as CSV. | [cluster.md](docs/cluster.md#audit-log-scrum-31) |
 | `teststation safety-demo [--limits FILE]` | Interactive station safety limits demo. | [safety.md](docs/safety.md) |
 | `teststation capture dump\|errors` | Dump a node's raw output for a run, or show its ingestion errors. | [below](#log-capture) |
 

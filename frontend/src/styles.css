@@ -246,6 +246,8 @@ p:last-child { margin-bottom: 0; }
 .form label { display: grid; gap: 0.35rem; font-weight: 600; font-size: 0.88rem; }
 .form label .muted { font-weight: 400; }
 .field-hint { margin: -0.55rem 0 0; font-size: 0.83rem; color: var(--muted); display: flex; gap: 0.45rem; align-items: center; flex-wrap: wrap; }
+/* Audit log filters (Cluster page): side by side, stacked on a phone. */
+.audit-filters { grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); margin-bottom: 1rem; }
 input, select, textarea {
   font: inherit;
   color: var(--text);

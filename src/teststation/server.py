@@ -23,6 +23,11 @@ server hands it to the browser. Everything the app shows comes from the
     GET  /api/cluster/classifier-suite       latest scoring report and baseline
     POST /api/cluster/classifier-suite       evaluate labeled classifier cases
     POST /api/cluster/classifier-suite/baseline  record the latest report as baseline
+    GET  /api/audit                   every node's audit log, merged by time
+    GET  /api/audit/export            the same audit log as a CSV download
+
+Both audit addresses take optional ?run=RUN_ID&approver=NAME filters and
+only read the log; nothing in the browser can add to or change it.
 
 There is deliberately no approval address: tier 3 actions are approved with
 "teststation approve" in a local shell (see docs/cluster.md). The server is
@@ -35,6 +40,7 @@ import re
 import tempfile
 import threading
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -44,6 +50,7 @@ from pathlib import Path
 import yaml
 from flask import Flask, Response, abort, jsonify, request, send_from_directory
 
+from .audit import to_csv
 from .cluster.contract import ROLES, envelope
 from .cluster.health import STATION_TAG, check_station, explain, problems
 from .cluster.roles import SIMULATED_SAMPLES, SIMULATED_STATION_FAULTS
@@ -234,6 +241,35 @@ def _node_request(url, message=None):
         except ValueError:
             reason = str(e)
         raise ValueError(reason) from None
+
+
+#####################################################
+# Collects the audit log (SCRUM-31) from every node and merges it into
+# one timeline. Each node keeps its own log in its own database, so the
+# server asks each one over HTTP, the same way it reads /results.
+#
+# In:  peers    - {role: base url} of every node in cluster.json
+#      run_id   - only this run's entries (None or "" means every run)
+#      approver - only entries this person approved (None or "" means all)
+# Out: (entries, unreachable): the entries, oldest first, as dicts with
+#      the keys in teststation.audit.COLUMNS, and the roles that could
+#      not be asked (offline nodes), so the page can say the log may be
+#      incomplete
+#
+#####################################################
+def _audit_entries(peers, run_id=None, approver=None):
+    # Empty filters are left out, so the node returns everything.
+    query = urllib.parse.urlencode({k: v for k, v in (("run", run_id), ("approver", approver)) if v})
+    entries, unreachable = [], []
+    for role, url in peers.items():
+        try:
+            entries += _node_request(url + "/audit" + ("?" + query if query else ""))
+        except (OSError, ValueError):
+            unreachable.append(role)
+    # The timestamps share one fixed UTC format, so sorting the text sorts
+    # by time.
+    entries.sort(key=lambda entry: entry["ts"])
+    return entries, unreachable
 
 
 #####################################################
@@ -547,6 +583,21 @@ def create_app(presets_dir="presets", runs_dir="runs", config_dir="config"):
                             "problems": problems(health), "health": health, "recorded": ack is not None,
                             "message_id": ack and ack["message_id"]}), 409
         return jsonify({"run_id": run_id, **ack, "health": health}), 202
+
+    # Audit log -------------------------------------------------------
+
+    @app.get("/api/audit")
+    def audit():
+        entries, unreachable = _audit_entries(peers(), request.args.get("run"), request.args.get("approver"))
+        return jsonify({"entries": entries, "unreachable": unreachable})
+
+    @app.get("/api/audit/export")
+    def audit_export():
+        entries, _ = _audit_entries(peers(), request.args.get("run"), request.args.get("approver"))
+        # "attachment" makes the browser save the file instead of showing it.
+        return Response(to_csv(entries), mimetype="text/csv", headers={
+            "Content-Disposition": 'attachment; filename="audit_log.csv"',
+        })
 
     # The React app ---------------------------------------------------
 
