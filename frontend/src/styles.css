@@ -184,6 +184,8 @@ a.button { display: inline-block; color: var(--text); text-decoration: none; }
 .form { display: grid; gap: 0.75rem; }
 .form label { display: grid; gap: 0.3rem; font-weight: 550; font-size: 0.9rem; }
 .form p { margin: 0; }
+/* Audit log filters (Cluster page): side by side, stacked on a phone. */
+.audit-filters { grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); margin-bottom: 1rem; }
 input, select, textarea {
   font: inherit;
   color: var(--text);

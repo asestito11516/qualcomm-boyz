@@ -3,6 +3,7 @@ import argparse
 import json
 import sqlite3
 import threading
+import urllib.parse
 import urllib.request
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -60,6 +61,11 @@ class Node:
         with self.lock:
             return [{"message_id": row[0], "state": row[1], "payload": json.loads(row[2]) if row[2] else None,
                      "error": row[3]} for row in self.db.execute("SELECT id,state,result,error FROM inbox ORDER BY rowid")]
+
+    def audit(self, run_id=None, approver=None):
+        # SCRUM-31: this node's audit log entries, read-only, for the web app.
+        with self.lock:
+            return self.orchestrator.audit.entries(run_id, approver)
 
     def tick(self):
         with self.lock:
@@ -122,10 +128,15 @@ def handler_for(node):
             self.wfile.write(body)
 
         def do_GET(self):
+            # /audit takes optional ?run=...&approver=... filters.
+            url = urllib.parse.urlsplit(self.path)
+            query = {key: values[0] for key, values in urllib.parse.parse_qs(url.query).items()}
             if self.path == "/health":
                 self.reply(200, {"role": node.role, "status": "ready"})
             elif self.path == "/results":
                 self.reply(200, node.results())
+            elif url.path == "/audit":
+                self.reply(200, node.audit(query.get("run"), query.get("approver")))
             else:
                 self.reply(404, {"error": "not found"})
 

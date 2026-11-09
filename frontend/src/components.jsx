@@ -7,6 +7,9 @@ const TONE = {
   missing: "warn", stale: "warn", awaiting_approval: "warn", pending: "info",
   recorded: "info", not_stored: "neutral", no_reading: "neutral", not_checked: "neutral",
   pass: "good", dut_defect: "bad", station_setup: "warn", intermittent: "warn", unknown: "neutral",
+  // Audit log outcomes (src/teststation/audit.py).
+  approved: "good", authorized: "info", approval_required: "warn",
+  denied_bounds: "bad", denied_unknown: "bad",
 };
 
 export function Badge({ status, children }) {

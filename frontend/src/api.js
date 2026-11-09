@@ -53,4 +53,19 @@ export const api = {
       ...(runId ? { run_id: runId } : {}),
       ...(fault && fault !== "none" ? { simulated_fault: fault } : {}),
     }),
+
+  // The audit log (SCRUM-31), optionally only one run's and/or one
+  // approver's entries. Empty filters are left out of the address.
+  audit: (run, approver) => call("GET", `/api/audit${auditQuery(run, approver)}`),
+  // An address, not a call: used as a link so the browser downloads the CSV.
+  auditCsvUrl: (run, approver) => `/api/audit/export${auditQuery(run, approver)}`,
 };
+
+// "?run=...&approver=..." with only the filters that are set, or "".
+function auditQuery(run, approver) {
+  const params = new URLSearchParams();
+  if (run) params.set("run", run);
+  if (approver) params.set("approver", approver);
+  const text = params.toString();
+  return text ? `?${text}` : "";
+}
