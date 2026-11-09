@@ -1,0 +1,22 @@
+test_bad_authorization_denied (test_safe_hold.SafeHoldTests.test_bad_authorization_denied) ... ok
+test_boundary_values_valid (test_safe_hold.SafeHoldTests.test_boundary_values_valid) ... ok
+test_corrupt_latch_fails_closed (test_safe_hold.SafeHoldTests.test_corrupt_latch_fails_closed) ... ok
+test_default_authorization_denies (test_safe_hold.SafeHoldTests.test_default_authorization_denies) ... ok
+test_disk_and_notification_errors_keep_hold (test_safe_hold.SafeHoldTests.test_disk_and_notification_errors_keep_hold) ... ok
+test_human_release_never_restarts_outputs (test_safe_hold.SafeHoldTests.test_human_release_never_restarts_outputs) ... ok
+test_interactive_demo_full_human_release (test_safe_hold.SafeHoldTests.test_interactive_demo_full_human_release) ... ok
+test_lower_limit_and_nonfinite_trip (test_safe_hold.SafeHoldTests.test_lower_limit_and_nonfinite_trip) ... ok
+test_missing_sensor_blocks_enable_and_release (test_safe_hold.SafeHoldTests.test_missing_sensor_blocks_enable_and_release) ... ok
+test_normal_readings_do_not_release (test_safe_hold.SafeHoldTests.test_normal_readings_do_not_release) ... ok
+test_over_limit_stops_sets_pins_snapshots_and_notifies (test_safe_hold.SafeHoldTests.test_over_limit_stops_sets_pins_snapshots_and_notifies) ... ok
+test_pin_failure_still_stops_outputs (test_safe_hold.SafeHoldTests.test_pin_failure_still_stops_outputs) ... ok
+test_release_audit_failure_keeps_hold (test_safe_hold.SafeHoldTests.test_release_audit_failure_keeps_hold) ... ok
+test_repeated_breach_keeps_incident_and_new_snapshots (test_safe_hold.SafeHoldTests.test_repeated_breach_keeps_incident_and_new_snapshots) ... ok
+test_restart_cannot_clear_hold (test_safe_hold.SafeHoldTests.test_restart_cannot_clear_hold) ... ok
+test_still_over_limit_cannot_release (test_safe_hold.SafeHoldTests.test_still_over_limit_cannot_release) ... ok
+test_stop_failure_attempts_pins_and_blocks_release (test_safe_hold.SafeHoldTests.test_stop_failure_attempts_pins_and_blocks_release) ... ok
+
+----------------------------------------------------------------------
+Ran 17 tests in 0.308s
+
+OK

@@ -303,6 +303,65 @@ def test_no_approval_address(client, executor):
 # The React app
 
 
+def test_classifier_suite_runs_without_nodes_and_persists_baseline(client, folders):
+    url = "/api/cluster/classifier-suite"
+    assert client.get(url).get_json() == {"latest": None, "baseline": None}
+    cases = [
+        {"run_id": "healthy", "payload": {"simulated_fault": "none"},
+         "ground_truth": {"classification": "pass", "source": "control"}},
+        {"run_id": "planted", "payload": {"simulated_fault": "out_of_range"},
+         "ground_truth": {"classification": "dut_defect", "source": "injected"}},
+    ]
+    response = client.post(url, json={"cases": cases})
+    assert response.status_code == 200
+    first = response.get_json()["latest"]
+    assert first["metrics"]["accuracy"] == 1
+    assert first["by_source"]["injected"]["total"] == 1
+    assert first["by_source"]["genuine"]["total"] == 0
+    assert client.post(url + "/baseline").get_json()["baseline"] == first
+    cases[1]["payload"]["simulated_fault"] = "no_signal"
+    second = client.post(url, json={"cases": cases}).get_json()
+    assert second["latest"]["metrics"]["accuracy"] == 0.5
+    assert second["baseline"] == first
+    restarted = create_app(folders / "presets", folders / "runs", folders / "config").test_client()
+    assert restarted.get(url).get_json() == second
+    assert json.loads((folders / "data" / "classifier-suite.json").read_text()) == second
+    assert client.post(url + "/baseline").get_json()["baseline"] == second["latest"]
+
+
+def test_classifier_suite_refuses_invalid_cases_and_baseline_without_labels(client, folders):
+    url = "/api/cluster/classifier-suite"
+    assert client.post(url + "/baseline").status_code == 400
+    for body in (None, [], {}, {"cases": []}, {"cases": [{}]},
+                 {"cases": [{"run_id": "large", "payload": {}}] * 201}):
+        response = client.post(url, json=body)
+        assert response.status_code == 400
+        assert response.get_json()["error"]
+    unlabeled = [{"run_id": "unlabeled", "payload": {}}]
+    state = client.post(url, json={"cases": unlabeled}).get_json()
+    assert state["latest"]["metrics"]["accuracy"] is None
+    assert client.post(url + "/baseline").status_code == 400
+    invalid = [{"run_id": "forged", "payload": {"simulated_fault": "bad_probe"},
+                "ground_truth": {"classification": "station_setup", "source": "genuine"}}]
+    assert client.post(url, json={"cases": invalid}).status_code == 400
+    assert client.get(url).get_json() == state
+
+
+def test_classifier_suite_preserves_reports_when_save_fails(client, monkeypatch):
+    url = "/api/cluster/classifier-suite"
+    cases = [{"run_id": "healthy", "payload": {"simulated_fault": "none"},
+              "ground_truth": {"classification": "pass", "source": "control"}}]
+    state = client.post(url, json={"cases": cases}).get_json()
+
+    def fail_replace(*args):
+        raise OSError("disk unavailable")
+
+    monkeypatch.setattr("teststation.server.os.replace", fail_replace)
+    assert client.post(url, json={"cases": cases}).status_code == 500
+    assert client.post(url + "/baseline").status_code == 500
+    assert client.get(url).get_json() == state
+
+
 def test_unbuilt_app_explains_how_to_build(client, monkeypatch, tmp_path):
     monkeypatch.setattr("teststation.server._WEB", tmp_path / "empty")
     response = client.get("/presets")

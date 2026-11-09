@@ -12,6 +12,7 @@ import {
   TagBadge, humanize,
 } from "../components.jsx";
 import { useApi } from "../useApi.js";
+import ClassifierSuite from "./ClassifierSuite.jsx";
 
 // Actions other roles run on their own; a client cannot ask for them.
 const INTERNAL = new Set(["read_reference", "classify", "draft_report"]);
@@ -406,6 +407,7 @@ export default function Cluster() {
           </div>
         </>
       )}
+      <ClassifierSuite />
     </>
   );
 }

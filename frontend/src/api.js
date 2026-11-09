@@ -50,6 +50,9 @@ export const api = {
 
   cluster: () => call("GET", "/api/cluster"),
   actions: () => call("GET", "/api/cluster/actions"),
+  classifierSuite: () => call("GET", "/api/cluster/classifier-suite"),
+  runClassifierSuite: (cases) => call("POST", "/api/cluster/classifier-suite", { cases }),
+  recordClassifierBaseline: () => call("POST", "/api/cluster/classifier-suite/baseline", {}),
   nodeResults: (role) => call("GET", `/api/cluster/${encodeURIComponent(role)}/results`),
   submit: (action, args, runId, fault, stationFault) =>
     call("POST", "/api/cluster/submit", {

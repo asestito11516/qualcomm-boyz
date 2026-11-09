@@ -62,6 +62,7 @@ from the repository root.
 | `teststation node --role ROLE [--limits FILE]` | Run one node of the four-role cluster. | [cluster.md](docs/cluster.md) |
 | `teststation cluster-demo` | Start four local nodes and check delivery and restart recovery. | [cluster.md](docs/cluster.md#run-and-verify) |
 | `teststation health` | Run the pre-run station health check; exit 1 if unhealthy. | [cluster.md](docs/cluster.md#station-health-check-scrum-19) |
+| `teststation classifier-suite FILE [--output FILE]` | Score labeled classifier cases and save a results table and metrics. | [cluster.md](docs/cluster.md#classifier-suite-scoring) |
 | `teststation approve DB MESSAGE_ID` | Operator approval for a tier 3 action. Local shell only. | [cluster.md](docs/cluster.md#action-permissions-scrum-21) |
 | `teststation safety-demo [--limits FILE]` | Interactive station safety limits demo. | [safety.md](docs/safety.md) |
 | `teststation capture dump\|errors` | Dump a node's raw output for a run, or show its ingestion errors. | [below](#log-capture) |
@@ -82,6 +83,13 @@ teststation serve            # then open http://127.0.0.1:8000
 | Runs | Filter runs by result or by tag (station/setup or DUT), see each step's verdict, the out-of-range readings and the station health check taken before the run, and store verdicts (one run or all). |
 | Cluster | See which nodes are up and the station's health, send a run to the executor (any client action, with its policy tier and bounds shown, and optionally a simulated DUT or station fault; an unhealthy station blocks the run with the reason), and follow what each node processed, including the triage category, confidence and station/setup or DUT tag. |
 | Stations | Each station's safety limits. |
+
+On **Cluster**, the **Classifier accuracy** panel runs a labeled demo suite,
+shows per-fault precision, recall and false-flag rates, and separates injected
+faults from verified genuine failures. Run it, then record the result as a
+baseline for later comparison. It works with nodes offline; the suite inputs
+are editable and the report can be downloaded. See
+[classifier suite scoring](docs/cluster.md#classifier-suite-scoring).
 
 Tier 3 actions (`start_hardware`, `delete_data`) show as "awaiting approval"
 with the `teststation approve` command to run. The web app cannot approve
