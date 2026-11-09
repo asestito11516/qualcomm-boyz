@@ -13,10 +13,16 @@ server hands it to the browser. Everything the app shows comes from the
     POST /api/runs/<file>/evaluate    store the verdict in one run file
     GET  /api/runs/<file>/report      download one run's failure report (Markdown)
     GET  /api/stations                every station's safety limits
+    GET  /api/health                  run the station health check now
+    GET  /api/dashboard?n=10          station status: nodes, health, runs in
+                                      progress, last n verdicts, approvals
     GET  /api/cluster                 each node's address and health
     GET  /api/cluster/actions         the action policy and the simulated faults
     GET  /api/cluster/<role>/results  one node's processed messages
     POST /api/cluster/submit          send a new run to the executor
+    GET  /api/cluster/classifier-suite       latest scoring report and baseline
+    POST /api/cluster/classifier-suite       evaluate labeled classifier cases
+    POST /api/cluster/classifier-suite/baseline  record the latest report as baseline
     GET  /api/audit                   every node's audit log, merged by time
     GET  /api/audit/export            the same audit log as a CSV download
 
@@ -32,10 +38,12 @@ import json
 import os
 import re
 import tempfile
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from importlib.resources import files
 from pathlib import Path
 
@@ -44,7 +52,10 @@ from flask import Flask, Response, abort, jsonify, request, send_from_directory
 
 from .audit import to_csv
 from .cluster.contract import ROLES, envelope
-from .cluster.roles import SIMULATED_SAMPLES
+from .cluster.health import STATION_TAG, check_station, explain, problems
+from .cluster.roles import SIMULATED_SAMPLES, SIMULATED_STATION_FAULTS
+from .dashboard import DEFAULT_VERDICTS, build_dashboard
+from .cluster.evaluation import run_suite
 from .loader import _inspect, _summarise, scan_presets
 from .report import build_report
 from .runs import RunError, judge_run, load_run, record_verdict, scan_runs
@@ -166,7 +177,7 @@ def _runs_payload(runs_dir, presets_dir):
         }
         if run is not None:
             # mode="json" turns the times into ISO 8601 text.
-            entry["run"] = run.model_dump(mode="json", include={"preset", "station", "started_at"})
+            entry["run"] = run.model_dump(mode="json", include={"preset", "station", "started_at", "health"})
             entry["preset_name"] = preset.name
             current = judge_run(run, preset)
             entry["stored"] = run.verdict is not None
@@ -273,6 +284,27 @@ def _audit_entries(peers, run_id=None, approver=None):
 def create_app(presets_dir="presets", runs_dir="runs", config_dir="config"):
     presets_dir, runs_dir, config_dir = Path(presets_dir), Path(runs_dir), Path(config_dir)
     app = Flask(__name__, static_folder=None)
+    suite_path = config_dir.parent / "data" / "classifier-suite.json"
+    suite_lock = threading.Lock()
+
+    def suite_state():
+        if not suite_path.exists():
+            return {"latest": None, "baseline": None}
+        return json.loads(suite_path.read_text(encoding="utf-8"))
+
+    def save_suite_state(state):
+        suite_path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = None
+        try:
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=suite_path.parent,
+                                             delete=False) as stream:
+                temporary = Path(stream.name)
+                json.dump(state, stream, allow_nan=False, indent=2)
+                stream.write("\n")
+            os.replace(temporary, suite_path)
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
 
     def peers():
         # Re-read so an edited cluster.json is picked up without a restart.
@@ -281,6 +313,14 @@ def create_app(presets_dir="presets", runs_dir="runs", config_dir="config"):
             return {}
         config = json.loads(path.read_text())
         return {role: f"http://{s['host']}:{s['port']}" for role, s in config.items() if role in ROLES}
+
+    def station_fault(value):
+        # Simulation only: a station fault for the nodes' self-tests.
+        if value in (None, ""):
+            return "none"
+        if value not in SIMULATED_STATION_FAULTS:
+            abort(400, description=f"simulated_station_fault must be one of {list(SIMULATED_STATION_FAULTS)}")
+        return value
 
     def run_path(name):
         # Only names that are already in the runs folder; nothing else on
@@ -397,7 +437,83 @@ def create_app(presets_dir="presets", runs_dir="runs", config_dir="config"):
     def stations():
         return jsonify(_stations_payload(config_dir / "stations"))
 
+    # Station health --------------------------------------------------
+
+    @app.get("/api/health")
+    def health():
+        result = check_station(peers(), station_fault(request.args.get("simulated_fault")), _NODE_TIMEOUT_S)
+        return jsonify({**result, "problems": problems(result)})
+
+    # Dashboard -------------------------------------------------------
+
+    @app.get("/api/dashboard")
+    def dashboard():
+        try:
+            n = int(request.args.get("n", DEFAULT_VERDICTS))
+        except ValueError:
+            abort(400, description="n must be a whole number")
+        n = max(1, min(n, 50))
+        nodes = peers()
+
+        def results(url):
+            try:
+                return _node_request(url + "/results")
+            except (OSError, ValueError):
+                return None
+
+        # In parallel, so one slow node costs one timeout, not five.
+        with ThreadPoolExecutor(max_workers=len(nodes) + 1) as pool:
+            health = pool.submit(check_station, nodes, "none", _NODE_TIMEOUT_S)
+            answers = {role: pool.submit(results, url) for role, url in nodes.items()}
+            answers = {role: future.result() for role, future in answers.items()}
+            health = health.result()
+        status = [{"role": role, "url": url, "online": answers[role] is not None} for role, url in nodes.items()]
+        return jsonify(build_dashboard(status, answers, health, _runs_payload(runs_dir, presets_dir), n))
+
     # Cluster ---------------------------------------------------------
+
+    @app.get("/api/cluster/classifier-suite")
+    def classifier_suite_state():
+        try:
+            with suite_lock:
+                return jsonify(suite_state())
+        except (OSError, ValueError):
+            return jsonify({"error": "Could not read the saved classifier reports."}), 500
+
+    @app.post("/api/cluster/classifier-suite")
+    def classifier_suite_run():
+        if request.content_length is not None and request.content_length > 1_000_000:
+            abort(400, description="suite must be smaller than 1 MB")
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict) or not isinstance(body.get("cases"), list):
+            abort(400, description="send {\"cases\": [...]} with labeled classifier inputs")
+        if len(body["cases"]) > 200:
+            abort(400, description="suite must contain at most 200 cases")
+        try:
+            report = run_suite(body["cases"])
+        except ValueError as exc:
+            abort(400, description=str(exc))
+        try:
+            with suite_lock:
+                state = suite_state()
+                state["latest"] = report
+                save_suite_state(state)
+            return jsonify(state)
+        except (OSError, ValueError):
+            return jsonify({"error": "Could not save the classifier report. The previous report was kept."}), 500
+
+    @app.post("/api/cluster/classifier-suite/baseline")
+    def classifier_suite_baseline():
+        try:
+            with suite_lock:
+                state = suite_state()
+                if state["latest"] is None or not state["latest"]["metrics"]["scored"]:
+                    abort(400, description="run a suite with labeled cases before recording a baseline")
+                state["baseline"] = state["latest"]
+                save_suite_state(state)
+            return jsonify(state)
+        except (OSError, ValueError):
+            return jsonify({"error": "Could not save the baseline. The previous baseline was kept."}), 500
 
     @app.get("/api/cluster")
     def cluster():
@@ -413,7 +529,8 @@ def create_app(presets_dir="presets", runs_dir="runs", config_dir="config"):
     @app.get("/api/cluster/actions")
     def actions():
         policy = json.loads(files("teststation").joinpath("cluster/action_policy.json").read_text())
-        return jsonify({"policy": policy, "simulated_faults": list(SIMULATED_SAMPLES)})
+        return jsonify({"policy": policy, "simulated_faults": list(SIMULATED_SAMPLES),
+                        "simulated_station_faults": list(SIMULATED_STATION_FAULTS)})
 
     @app.get("/api/cluster/<role>/results")
     def node_results(role):
@@ -443,17 +560,29 @@ def create_app(presets_dir="presets", runs_dir="runs", config_dir="config"):
             if fault not in SIMULATED_SAMPLES:
                 abort(400, description=f"simulated_fault must be one of {sorted(SIMULATED_SAMPLES)}")
             payload["simulated_fault"] = fault
+        # The station checks itself first, so a setup problem blocks the
+        # run instead of being reported as a DUT failure.
+        health = check_station(peers(), station_fault(body.get("simulated_station_fault")), _NODE_TIMEOUT_S)
+        payload["health"] = health
         try:
             message = envelope(run_id, "executor", payload)
         except ValueError as e:
             abort(400, description=str(e))
+        # A blocked run is still sent when the executor is up, so it has a
+        # record too: the executor stores it as "blocked" and runs nothing.
         try:
             ack = _node_request(url + "/messages", message)
-        except ValueError as e:
-            abort(400, description=f"executor refused the message: {e}")
-        except OSError as e:
-            abort(502, description=f"executor is not reachable: {e}")
-        return jsonify({"run_id": run_id, **ack}), 202
+        except (OSError, ValueError) as e:
+            if health["healthy"] and isinstance(e, ValueError):
+                abort(400, description=f"executor refused the message: {e}")
+            if health["healthy"]:
+                abort(502, description=f"executor is not reachable: {e}")
+            ack = None
+        if not health["healthy"]:
+            return jsonify({"error": explain(health), "run_id": run_id, "tag": STATION_TAG,
+                            "problems": problems(health), "health": health, "recorded": ack is not None,
+                            "message_id": ack and ack["message_id"]}), 409
+        return jsonify({"run_id": run_id, **ack, "health": health}), 202
 
     # Audit log -------------------------------------------------------
 

@@ -1,39 +1,74 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { BrowserRouter, NavLink, Route, Routes } from "react-router-dom";
+import { BrowserRouter, Link, NavLink, Route, Routes } from "react-router-dom";
 
+import { api } from "./api.js";
+import { Empty, Icon } from "./components.jsx";
+import Dashboard from "./pages/Dashboard.jsx";
 import Overview from "./pages/Overview.jsx";
 import Presets from "./pages/Presets.jsx";
 import PresetEditor from "./pages/PresetEditor.jsx";
 import Runs from "./pages/Runs.jsx";
 import Stations from "./pages/Stations.jsx";
 import Cluster from "./pages/Cluster.jsx";
+import { useApi } from "./useApi.js";
 import "./styles.css";
 
+// The pages, grouped by what an operator comes to do.
 const NAV = [
-  ["/", "Overview"],
-  ["/presets", "Presets"],
-  ["/runs", "Runs"],
-  ["/cluster", "Cluster"],
-  ["/stations", "Stations"],
+  ["Monitor", [["/dashboard", "Dashboard", "gauge"], ["/", "Overview", "home"]]],
+  ["Tests", [["/presets", "Presets", "file"], ["/runs", "Runs", "activity"]]],
+  ["Hardware", [["/cluster", "Cluster", "cluster"], ["/stations", "Stations", "server"]]],
 ];
+
+// Whether the cluster is up, on every page.
+function ClusterStatus() {
+  const cluster = useApi(api.cluster, { interval: 5000 });
+  const nodes = cluster.data?.nodes ?? [];
+  const online = nodes.filter((n) => n.online).length;
+  let tone = "neutral";
+  let text = "Checking cluster…";
+  if (cluster.error) {
+    tone = "bad";
+    text = "Server unreachable";
+  } else if (cluster.data) {
+    tone = nodes.length && online === nodes.length ? "good" : online ? "warn" : "bad";
+    text = `${online} of ${nodes.length} nodes online`;
+  }
+  return (
+    <Link to="/cluster" className={`side-status tone-${tone}`}>
+      <span className="side-dot" aria-hidden="true" />
+      {text}
+    </Link>
+  );
+}
 
 function Layout({ children }) {
   return (
     <div className="shell">
       <nav className="sidebar" aria-label="Main">
-        <div className="brand">
-          <span className="brand-mark" aria-hidden="true">◧</span>
-          <span>Test Station</span>
-        </div>
-        <ul>
-          {NAV.map(([to, label]) => (
-            <li key={to}>
-              <NavLink to={to} end={to === "/"}>{label}</NavLink>
-            </li>
+        <Link to="/dashboard" className="brand">
+          <span className="brand-mark"><Icon name="chip" size={20} /></span>
+          <span>
+            <span className="brand-name">Test Station</span>
+            <span className="brand-sub">Arduino UNO Q cluster</span>
+          </span>
+        </Link>
+        <div className="nav-sections">
+          {NAV.map(([section, links]) => (
+            <div key={section} className="nav-section">
+              <p className="nav-label">{section}</p>
+              <ul>
+                {links.map(([to, label, icon]) => (
+                  <li key={to}>
+                    <NavLink to={to} end={to === "/"}><Icon name={icon} size={18} />{label}</NavLink>
+                  </li>
+                ))}
+              </ul>
+            </div>
           ))}
-        </ul>
-        <p className="sidebar-foot muted small">Arduino UNO Q cluster</p>
+        </div>
+        <ClusterStatus />
       </nav>
       <main className="content">{children}</main>
     </div>
@@ -41,7 +76,11 @@ function Layout({ children }) {
 }
 
 function NotFound() {
-  return <h1>Page not found</h1>;
+  return (
+    <Empty icon="question" title="Page not found">
+      <Link to="/dashboard">Go to the dashboard</Link>
+    </Empty>
+  );
 }
 
 createRoot(document.getElementById("root")).render(
@@ -50,6 +89,7 @@ createRoot(document.getElementById("root")).render(
       <Layout>
         <Routes>
           <Route path="/" element={<Overview />} />
+          <Route path="/dashboard" element={<Dashboard />} />
           <Route path="/presets" element={<Presets />} />
           <Route path="/presets/new" element={<PresetEditor />} />
           <Route path="/presets/:id" element={<Presets />} />

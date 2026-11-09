@@ -1,7 +1,8 @@
 """Role boundaries. Replace simulation adapters when physical boards are available."""
 import statistics
 
-from .classifier import classify
+from .classifier import TAGS, classify
+from .health import RunBlocked, explain
 from ..safety import SafeCommandExecutor, SafetyValidator, load_limits
 from ..safety.mock_hardware import MockHardware
 
@@ -36,6 +37,45 @@ def simulated_reference_measurement(payload):
     return {"voltage_v": statistics.median(samples), "samples": samples, "min_v": 3.0, "max_v": 3.6}
 
 
+# The station's own reference source, which the monitor measures in the
+# pre-run health check (cluster/health.py). It is not the DUT, so a wrong
+# reading of it is the station's fault. Placeholder tolerance until the
+# real rail is characterised.
+REFERENCE_SOURCE = {"source": "station 3.3 V reference", "nominal_v": 3.3, "tolerance_v": 0.15}
+
+# Station faults the self-test can be told to simulate, so a blocked run
+# can be shown on purpose. Simulation only, like SIMULATED_SAMPLES.
+SIMULATED_STATION_FAULTS = ("none", "sensor_silent", "reference_drift", "bad_probe", "overheated")
+
+SELF_TEST_SAMPLES = {
+    "none": [3.30, 3.29, 3.31, 3.30, 3.30],
+    "sensor_silent": [],
+    "reference_drift": [2.71, 2.70, 2.72, 2.71, 2.69],
+    "bad_probe": [12.0, 12.0, 12.0, 12.0, 12.0],
+}
+
+
+def self_test(role, station, fault="none"):
+    """What one node reports about itself for the pre-run health check."""
+    if fault not in SIMULATED_STATION_FAULTS:
+        raise ValueError(f"unknown simulated_fault {fault!r}; use one of {list(SIMULATED_STATION_FAULTS)}")
+    result = {"role": role, "status": "ready"}
+    if role == "executor":
+        limits = station.validator.limits
+        try:
+            temperature = 75.0 if fault == "overheated" else station.hardware.get_temperature_c()
+        except Exception as exc:
+            temperature, result["temperature_error"] = None, str(exc)
+        # The fail-closed defaults (no limits file) have no real ceiling.
+        ceiling = limits.temperature_ceiling_c if limits.allowed_pins else None
+        result["station"] = {"station_id": limits.station_id, "allowed_pins": list(limits.allowed_pins),
+                             "temperature_c": temperature, "temperature_ceiling_c": ceiling}
+    elif role == "monitor":
+        samples = SELF_TEST_SAMPLES.get(fault, SELF_TEST_SAMPLES["none"])
+        result["reference"] = {**REFERENCE_SOURCE, "samples": samples}
+    return result
+
+
 def process(role, message, orchestrator, station=None):
     if station is None:
         station = SafeCommandExecutor(SafetyValidator(load_limits()), MockHardware())
@@ -48,6 +88,11 @@ def process(role, message, orchestrator, station=None):
         return orchestrator.execute(message, action, arguments, handler)
 
     if role == "executor":
+        # A run that carries a failed (or broken) health result never
+        # starts. Runs with none are let through for older clients.
+        health = payload.get("health")
+        if health is not None and (not isinstance(health, dict) or health.get("healthy") is not True):
+            raise RunBlocked(explain(health))
         action = payload.get("action", "simulate_dut")
         arguments = payload.get("arguments", {})
         if not isinstance(action, str) or not isinstance(arguments, dict):
@@ -74,6 +119,7 @@ def process(role, message, orchestrator, station=None):
     elif role == "reasoner_reporter":
         dispatch("draft_report", {}, lambda: None)
         triage = payload["triage"]
+        tag = triage.get("tag") or TAGS.get(triage["classification"])
         if triage["classification"] == "pass":
             summary = "Simulated run passed."
         elif triage["classification"] == "unknown" and triage.get("best_guess"):
@@ -84,9 +130,14 @@ def process(role, message, orchestrator, station=None):
         else:
             summary = (f"Simulated run failed: {triage['classification'].replace('_', ' ')}"
                        f" ({triage['confidence']:.0%} confidence).")
+        if tag:
+            summary += f" Tagged {tag}."
+        if "health" not in payload:
+            summary += " No pre-run station health check was recorded."
         payload["report"] = {
-            "summary": summary,
-            "evidence": ["payload.execution", "payload.reference", "payload.triage"],
+            "summary": summary, "tag": tag,
+            "evidence": (["payload.health"] if "health" in payload else [])
+                        + ["payload.execution", "payload.reference", "payload.triage"],
             "method": "template_v1", "requires_human_review": True,
         }
     else:
