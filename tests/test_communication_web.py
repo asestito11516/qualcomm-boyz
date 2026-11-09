@@ -119,3 +119,20 @@ def test_scenario_is_restricted_and_unknown_run_is_not_invented(live_web):
     response=client.get('/api/communication/runs/absent',query_string={'coordinator':url})
     assert response.status_code==502
     assert response.get_json()['upstream_status']==400
+
+
+def test_station_batch_also_records_new_main_action_audit(live_web):
+    import sqlite3
+    client, url, _, root = live_web
+    response = client.post('/api/communication/batches', json={'coordinator':url, 'scenario':'success'})
+    assert response.status_code == 202
+    rid = response.get_json()['run']['run_id']
+    def finished():
+        snapshot = client.get('/api/communication/runs/'+rid, query_string={'coordinator':url}).get_json()
+        return snapshot if snapshot['finished'] else None
+    assert wait_for(finished)['status'] == 'passed'
+    for sid in ['station_1','station_2']:
+        with sqlite3.connect(root / f'{sid}.db') as database:
+            rows = database.execute('SELECT actor,actor_name,action,outcome FROM audit_log WHERE run_id=?', (rid,)).fetchall()
+        assert ('agent','executor','simulate_dut','authorized') in rows
+        assert ('agent','executor','simulate_dut','completed') in rows

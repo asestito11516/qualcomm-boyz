@@ -12,7 +12,8 @@ does the work; it holds no logic of its own.
     python -m teststation node --role ROLE [--config FILE] [--data-dir DIR] [--limits FILE]
     python -m teststation cluster-demo
     python -m teststation health [--config FILE] [--simulated-fault FAULT]
-    python -m teststation approve DATABASE MESSAGE_ID
+    python -m teststation approve DATABASE MESSAGE_ID [--by NAME]
+    python -m teststation audit DATABASE... [--run RUN_ID] [--approver NAME] [--output FILE]
     python -m teststation safety-demo [--limits FILE]
     python -m teststation capture {dump,errors} ...
 """
@@ -206,6 +207,7 @@ DELEGATED = {
     "cluster-demo": ("cluster.demo", "launch four local nodes and check delivery and restarts"),
     "health": ("cluster.health", "check the station is healthy enough to start a run"),
     "approve": ("cluster.approve", "operator approval of a tier 3 action (local shell only)"),
+    "audit": ("audit", "export the audit log of agent actions and approvals as CSV"),
     "safety-demo": ("safety.demo", "interactive station safety limits demo"),
     "capture": ("capture.__main__", "dump raw node output or show ingestion errors"),
 }
