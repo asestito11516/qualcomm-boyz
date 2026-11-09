@@ -11,7 +11,11 @@ server hands it to the browser. Everything the app shows comes from the
     GET  /api/runs                    every run and its verdict
     POST /api/runs/evaluate           store the verdict in every run file
     POST /api/runs/<file>/evaluate    store the verdict in one run file
+    GET  /api/runs/<file>/report      download one run's failure report (Markdown)
     GET  /api/stations                every station's safety limits
+    GET  /api/health                  run the station health check now
+    GET  /api/dashboard?n=10          station status: nodes, health, runs in
+                                      progress, last n verdicts, approvals
     GET  /api/cluster                 each node's address and health
     GET  /api/cluster/actions         the action policy and the simulated faults
     GET  /api/cluster/<role>/results  one node's processed messages
@@ -33,17 +37,21 @@ import threading
 import urllib.error
 import urllib.request
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from importlib.resources import files
 from pathlib import Path
 
 import yaml
-from flask import Flask, abort, jsonify, request, send_from_directory
+from flask import Flask, Response, abort, jsonify, request, send_from_directory
 
 from .cluster.contract import ROLES, envelope
+from .cluster.health import STATION_TAG, check_station, explain, problems
+from .cluster.roles import SIMULATED_SAMPLES, SIMULATED_STATION_FAULTS
+from .dashboard import DEFAULT_VERDICTS, build_dashboard
 from .cluster.evaluation import run_suite
-from .cluster.roles import SIMULATED_SAMPLES
 from .loader import _inspect, _summarise, scan_presets
-from .runs import RunError, judge_run, record_verdict, scan_runs
+from .report import build_report
+from .runs import RunError, judge_run, load_run, record_verdict, scan_runs
 from .safety import LimitsConfigError, load_limits
 
 # Preset ids double as file names, so only these characters are accepted
@@ -162,7 +170,7 @@ def _runs_payload(runs_dir, presets_dir):
         }
         if run is not None:
             # mode="json" turns the times into ISO 8601 text.
-            entry["run"] = run.model_dump(mode="json", include={"preset", "station", "started_at"})
+            entry["run"] = run.model_dump(mode="json", include={"preset", "station", "started_at", "health"})
             entry["preset_name"] = preset.name
             current = judge_run(run, preset)
             entry["stored"] = run.verdict is not None
@@ -240,6 +248,8 @@ def _node_request(url, message=None):
 def create_app(presets_dir="presets", runs_dir="runs", config_dir="config"):
     presets_dir, runs_dir, config_dir = Path(presets_dir), Path(runs_dir), Path(config_dir)
     app = Flask(__name__, static_folder=None)
+    from .communication_web import communication
+    app.register_blueprint(communication)
     suite_path = config_dir.parent / "data" / "classifier-suite.json"
     suite_lock = threading.Lock()
 
@@ -269,6 +279,14 @@ def create_app(presets_dir="presets", runs_dir="runs", config_dir="config"):
             return {}
         config = json.loads(path.read_text())
         return {role: f"http://{s['host']}:{s['port']}" for role, s in config.items() if role in ROLES}
+
+    def station_fault(value):
+        # Simulation only: a station fault for the nodes' self-tests.
+        if value in (None, ""):
+            return "none"
+        if value not in SIMULATED_STATION_FAULTS:
+            abort(400, description=f"simulated_station_fault must be one of {list(SIMULATED_STATION_FAULTS)}")
+        return value
 
     def run_path(name):
         # Only names that are already in the runs folder; nothing else on
@@ -353,6 +371,20 @@ def create_app(presets_dir="presets", runs_dir="runs", config_dir="config"):
             return jsonify({"error": "run could not be evaluated", "problems": e.problems}), 422
         return jsonify(next(e for e in _runs_payload(runs_dir, presets_dir) if e["file"] == name))
 
+    @app.get("/api/runs/<name>/report")
+    def run_report(name):
+        path = run_path(name)
+        try:
+            # load_run gives (run, preset); "*" passes them as the last two
+            # arguments. as_posix() writes the path with "/" on Windows too.
+            text = build_report(path.as_posix(), *load_run(path, presets_dir))
+        except RunError as e:
+            return jsonify({"error": "run could not be loaded", "problems": e.problems}), 422
+        # "attachment" makes the browser save the file instead of showing it.
+        return Response(text, mimetype="text/markdown", headers={
+            "Content-Disposition": f'attachment; filename="{path.stem}_report.md"',
+        })
+
     @app.post("/api/runs/evaluate")
     def evaluate_all():
         results = []
@@ -370,6 +402,39 @@ def create_app(presets_dir="presets", runs_dir="runs", config_dir="config"):
     @app.get("/api/stations")
     def stations():
         return jsonify(_stations_payload(config_dir / "stations"))
+
+    # Station health --------------------------------------------------
+
+    @app.get("/api/health")
+    def health():
+        result = check_station(peers(), station_fault(request.args.get("simulated_fault")), _NODE_TIMEOUT_S)
+        return jsonify({**result, "problems": problems(result)})
+
+    # Dashboard -------------------------------------------------------
+
+    @app.get("/api/dashboard")
+    def dashboard():
+        try:
+            n = int(request.args.get("n", DEFAULT_VERDICTS))
+        except ValueError:
+            abort(400, description="n must be a whole number")
+        n = max(1, min(n, 50))
+        nodes = peers()
+
+        def results(url):
+            try:
+                return _node_request(url + "/results")
+            except (OSError, ValueError):
+                return None
+
+        # In parallel, so one slow node costs one timeout, not five.
+        with ThreadPoolExecutor(max_workers=len(nodes) + 1) as pool:
+            health = pool.submit(check_station, nodes, "none", _NODE_TIMEOUT_S)
+            answers = {role: pool.submit(results, url) for role, url in nodes.items()}
+            answers = {role: future.result() for role, future in answers.items()}
+            health = health.result()
+        status = [{"role": role, "url": url, "online": answers[role] is not None} for role, url in nodes.items()]
+        return jsonify(build_dashboard(status, answers, health, _runs_payload(runs_dir, presets_dir), n))
 
     # Cluster ---------------------------------------------------------
 
@@ -430,7 +495,8 @@ def create_app(presets_dir="presets", runs_dir="runs", config_dir="config"):
     @app.get("/api/cluster/actions")
     def actions():
         policy = json.loads(files("teststation").joinpath("cluster/action_policy.json").read_text())
-        return jsonify({"policy": policy, "simulated_faults": list(SIMULATED_SAMPLES)})
+        return jsonify({"policy": policy, "simulated_faults": list(SIMULATED_SAMPLES),
+                        "simulated_station_faults": list(SIMULATED_STATION_FAULTS)})
 
     @app.get("/api/cluster/<role>/results")
     def node_results(role):
@@ -460,17 +526,29 @@ def create_app(presets_dir="presets", runs_dir="runs", config_dir="config"):
             if fault not in SIMULATED_SAMPLES:
                 abort(400, description=f"simulated_fault must be one of {sorted(SIMULATED_SAMPLES)}")
             payload["simulated_fault"] = fault
+        # The station checks itself first, so a setup problem blocks the
+        # run instead of being reported as a DUT failure.
+        health = check_station(peers(), station_fault(body.get("simulated_station_fault")), _NODE_TIMEOUT_S)
+        payload["health"] = health
         try:
             message = envelope(run_id, "executor", payload)
         except ValueError as e:
             abort(400, description=str(e))
+        # A blocked run is still sent when the executor is up, so it has a
+        # record too: the executor stores it as "blocked" and runs nothing.
         try:
             ack = _node_request(url + "/messages", message)
-        except ValueError as e:
-            abort(400, description=f"executor refused the message: {e}")
-        except OSError as e:
-            abort(502, description=f"executor is not reachable: {e}")
-        return jsonify({"run_id": run_id, **ack}), 202
+        except (OSError, ValueError) as e:
+            if health["healthy"] and isinstance(e, ValueError):
+                abort(400, description=f"executor refused the message: {e}")
+            if health["healthy"]:
+                abort(502, description=f"executor is not reachable: {e}")
+            ack = None
+        if not health["healthy"]:
+            return jsonify({"error": explain(health), "run_id": run_id, "tag": STATION_TAG,
+                            "problems": problems(health), "health": health, "recorded": ack is not None,
+                            "message_id": ack and ack["message_id"]}), 409
+        return jsonify({"run_id": run_id, **ack, "health": health}), 202
 
     # The React app ---------------------------------------------------
 

@@ -1,10 +1,10 @@
 // Every preset in presets/, and the details and validity checks of the one
-// selected.
+// selected: its wiring, limits, steps in order, and the runs made with it.
 import { Link, useNavigate, useParams } from "react-router-dom";
 
 import { api } from "../api.js";
-import { Badge, Callout, Card, Checks, ErrorBox, Spinner, Table } from "../components.jsx";
-import { describeStep, formatTime, hex } from "../format.js";
+import { Callout, Card, Checks, Empty, ErrorBox, Icon, PageHeader, Spinner, StatusIcon, Tile } from "../components.jsx";
+import { describeStep, formatTime, hex, timeAgo } from "../format.js";
 import { useApi } from "../useApi.js";
 
 function PresetList({ presets, selected }) {
@@ -14,15 +14,14 @@ function PresetList({ presets, selected }) {
         <li key={p.file}>
           <Link to={`/presets/${p.id}`} className={p.id === selected ? "active" : ""}
             aria-current={p.id === selected ? "page" : undefined}>
-            <span className="list-title">{p.preset?.name ?? p.file}</span>
-            <span className="list-meta">
-              {p.valid ? (
-                <span className="muted small">
-                  <code>{p.id}</code> · {p.preset.steps.length} steps · {p.preset.report.length} measurements
-                </span>
-              ) : (
-                <Badge status="invalid">invalid</Badge>
-              )}
+            {p.valid ? <span className="list-icon"><Icon name="file" size={16} /></span> : <StatusIcon status="invalid" />}
+            <span className="list-text">
+              <span className="list-title">{p.preset?.name ?? p.file}</span>
+              <span className="list-meta">
+                {p.valid
+                  ? `${p.preset.steps.length} steps · ${p.preset.report.length} measurements`
+                  : <span className="badge tone-bad">Not valid</span>}
+              </span>
             </span>
           </Link>
         </li>
@@ -35,12 +34,17 @@ function PresetDetail({ entry, runs }) {
   const navigate = useNavigate();
   const preset = entry.preset;
   const myRuns = (runs ?? []).filter((r) => r.run?.preset === entry.id);
+  const now = Date.now();
 
   const actions = (
     <>
-      <button type="button" className="button" onClick={() => navigate(`/presets/${entry.id}/edit`)}>Edit</button>
+      <button type="button" className="button" onClick={() => navigate(`/presets/${entry.id}/edit`)}>
+        <Icon name="edit" size={16} />Edit
+      </button>
       {preset && (
-        <button type="button" className="button" onClick={() => navigate(`/presets/new?from=${entry.id}`)}>Duplicate</button>
+        <button type="button" className="button" onClick={() => navigate(`/presets/new?from=${entry.id}`)}>
+          <Icon name="copy" size={16} />Duplicate
+        </button>
       )}
     </>
   );
@@ -48,58 +52,96 @@ function PresetDetail({ entry, runs }) {
   if (!preset) {
     return (
       <Card title={entry.file} actions={actions}>
-        <Callout tone="bad">This file is not a valid preset. Fix the problems below, then it can be run.</Callout>
+        <Callout tone="bad" title="This file is not a valid preset">Fix the problems below, then it can be run.</Callout>
         <h3>Validity checks</h3>
         <Checks checks={entry.checks} />
       </Card>
     );
   }
 
-  const pins = Object.entries(preset.connections.pins).map(([name, pin]) => [name, "Pin", <code>{pin}</code>]);
-  const devices = Object.entries(preset.connections.i2c).map(([name, d]) => [
-    name, "I2C device", <code>{hex(d.address)} at {d.speed_hz / 1000} kHz</code>,
-  ]);
   const limits = preset.limits;
+  const pins = Object.entries(preset.connections.pins);
+  const devices = Object.entries(preset.connections.i2c);
 
   return (
-    <Card title={preset.name} actions={actions}>
-      <p className="muted small mono">{entry.file}</p>
+    <Card title={preset.name} subtitle={<code>{entry.file}</code>} actions={actions}>
       {preset.description && <p>{preset.description}</p>}
 
-      <h3>Connections</h3>
-      <Table headers={["Name", "Type", "Wired to"]} rows={[...pins, ...devices]} empty="No connections." />
+      <h3>Wiring</h3>
+      {pins.length + devices.length === 0 ? (
+        <p className="muted">No connections.</p>
+      ) : (
+        <div className="wires">
+          {pins.map(([name, pin]) => (
+            <span key={name} className="wire">
+              <span className="wire-kind">Pin</span>
+              <span className="wire-name">{name}</span>
+              <Icon name="arrow" size={14} />
+              <code>{pin}</code>
+            </span>
+          ))}
+          {devices.map(([name, d]) => (
+            <span key={name} className="wire">
+              <span className="wire-kind">I2C</span>
+              <span className="wire-name">{name}</span>
+              <Icon name="arrow" size={14} />
+              <code>{hex(d.address)}</code>
+              <span className="muted small">{d.speed_hz / 1000} kHz</span>
+            </span>
+          ))}
+        </div>
+      )}
 
       <h3>Limits</h3>
-      <dl className="facts">
-        <dt>Allowed pins</dt><dd>{limits.allowed_pins.length ? limits.allowed_pins.join(", ") : "none"}</dd>
-        <dt>Allowed I2C addresses</dt>
-        <dd>{limits.allowed_i2c_addresses.length ? limits.allowed_i2c_addresses.map(hex).join(", ") : "none"}</dd>
-        <dt>Voltage</dt><dd>{limits.voltage.min} V to {limits.voltage.max} V</dd>
-        <dt>Automatic re-runs</dt><dd>up to {limits.max_reruns}</dd>
-      </dl>
+      <div className="tiles">
+        <Tile icon="plug" label="Allowed pins">{limits.allowed_pins.length ? limits.allowed_pins.join(", ") : "None"}</Tile>
+        <Tile icon="cluster" label="Allowed I2C addresses">
+          {limits.allowed_i2c_addresses.length ? limits.allowed_i2c_addresses.map(hex).join(", ") : "None"}
+        </Tile>
+        <Tile icon="bolt" label="Voltage">{limits.voltage.min} – {limits.voltage.max} V</Tile>
+        <Tile icon="refresh" label="Automatic re-runs">Up to {limits.max_reruns}</Tile>
+      </div>
 
       <h3>Steps</h3>
-      <Table
-        headers={["#", "Step", "What it does", "Passes when", "Measures"]}
-        rows={preset.steps.map((step, i) => {
+      <ol className="steps">
+        {preset.steps.map((step, i) => {
           const [does, passes] = describeStep(step, preset);
-          return [i + 1, <code>{step.id}</code>, does, passes, step.measure ? <code>{step.measure}</code> : ""];
+          return (
+            <li key={step.id} className="step">
+              <span className="step-marker">{i + 1}</span>
+              <div className="step-body">
+                <div className="step-title">{does}</div>
+                <div className="step-meta">
+                  <code>{step.id}</code>
+                  {step.measure && <> · records <code>{step.measure}</code></>}
+                </div>
+              </div>
+              {passes && <div className="step-aside"><span className="pill tone-good">Passes if {passes}</span></div>}
+            </li>
+          );
         })}
-      />
+      </ol>
 
       <h3>Reported measurements</h3>
       <div className="chips">{preset.report.map((m) => <code key={m} className="chip">{m}</code>)}</div>
 
-      <h3>Runs</h3>
+      <h3>Runs of this preset</h3>
       {myRuns.length === 0 ? (
         <p className="muted">No runs of this preset yet.</p>
       ) : (
-        <ul className="attention">
+        <ul className="rows">
           {myRuns.map((r) => (
             <li key={r.file}>
-              <Badge status={r.verdict.result}>{r.verdict.result}</Badge>
-              <Link to={`/runs/${r.file}`}>{r.file.replace(/\.yaml$/, "")}</Link>
-              <span className="muted small">{formatTime(r.run.started_at)}</span>
+              <Link to={`/runs/${r.file}`} className="row">
+                <StatusIcon status={r.verdict.result} size={26} />
+                <span className="row-main">
+                  <span className="row-title">{r.file.replace(/\.yaml$/, "")}</span>
+                  <span className="row-sub" title={formatTime(r.run.started_at)}>
+                    {r.run.station} · {timeAgo(r.run.started_at, now)}
+                  </span>
+                </span>
+                <Icon name="chevron" size={16} className="row-go" />
+              </Link>
             </li>
           ))}
         </ul>
@@ -123,18 +165,23 @@ export default function Presets() {
 
   return (
     <>
-      <header className="page-head">
-        <h1>Presets</h1>
-        <div className="actions">
-          <button type="button" className="button" onClick={presets.reload}>Refresh</button>
-          <button type="button" className="button primary" onClick={() => navigate("/presets/new")}>New preset</button>
-        </div>
-      </header>
+      <PageHeader
+        title="Presets"
+        subtitle="Reusable tests: how the board is wired, what to do, and what counts as a pass."
+        actions={
+          <>
+            <button type="button" className="button" onClick={presets.reload}><Icon name="refresh" size={16} />Refresh</button>
+            <button type="button" className="button primary" onClick={() => navigate("/presets/new")}>
+              <Icon name="plus" size={16} />New preset
+            </button>
+          </>
+        }
+      />
       <ErrorBox error={presets.error} />
       {presets.loading && !presets.data ? (
         <Spinner />
       ) : list.length === 0 ? (
-        <Callout>No presets in presets/ yet. Create one with “New preset”.</Callout>
+        <Card><Empty icon="file" title="No presets yet">Create one with “New preset”.</Empty></Card>
       ) : (
         <div className="split">
           <PresetList presets={list} selected={selected} />
