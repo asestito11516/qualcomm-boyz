@@ -322,7 +322,14 @@ checks and the tag `station/setup`. Nothing is executed: if the executor
 is up the run is still sent, and the executor stores it in state
 `blocked` with the health result, so a blocked run has a record too. The
 executor refuses any run whose `payload.health` is present and not
-healthy (runs with no health result are let through, for older clients).
+healthy.
+
+A run sent straight to the executor's `/messages` with no health result
+does not skip the check: `teststation node --role executor` runs the
+check itself, attaches the result as `payload.health`, and blocks the run
+if the station is unhealthy. `--no-preflight` turns this off; only
+`cluster-demo` uses it, since it queues runs while nodes are down on
+purpose to test delivery.
 
 **Tags.** Every failure is tagged `station/setup` or `DUT`:
 
@@ -339,7 +346,8 @@ healthy (runs with no health result are let through, for older clients).
 through all four nodes, and run files keep it under `health` (written
 back by `teststation evaluate`). The web app shows it on the Cluster page
 (a live Station health card, and with each processed message) and on the
-Runs page.
+Runs page. Failure reports (`teststation report`) state the
+tag in their summary and list every health check.
 
 ### Simulated station faults
 

@@ -55,7 +55,10 @@ def run_demo():
         def start(role):
             processes[role] = subprocess.Popen(
                 [sys.executable, "-m", "teststation.cluster.node", "--role", role,
-                 "--config", str(config_path), "--data-dir", directory],
+                 "--config", str(config_path), "--data-dir", directory,
+                 # This demo queues runs while nodes are down on purpose, to
+                 # test delivery; the pre-run health check would block them.
+                 "--no-preflight"],
                 stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
             def ready():
                 child = processes[role]
