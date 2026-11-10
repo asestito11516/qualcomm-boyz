@@ -5,6 +5,7 @@
 // waiting for approval with the shell command to approve them; the
 // browser cannot approve anything (see docs/cluster.md).
 import { useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 
 import { api } from "../api.js";
 import {
@@ -371,7 +372,8 @@ export default function Cluster() {
 
   return (
     <>
-      <PageHeader title="Cluster" subtitle="Four nodes pass each run along: run, measure, classify, report." />
+      <PageHeader title="Cluster" subtitle="Four nodes pass each run along: run, measure, classify, report."
+        actions={<Link to="/designer" className="button"><Icon name="edit" size={16} />Open designer</Link>} />
       <ErrorBox error={cluster.error || policy.error} />
       {!cluster.data ? (
         <Spinner />

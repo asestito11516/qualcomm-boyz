@@ -1,4 +1,4 @@
-import { StrictMode } from "react";
+import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Link, NavLink, Route, Routes } from "react-router-dom";
 
@@ -11,6 +11,7 @@ import PresetEditor from "./pages/PresetEditor.jsx";
 import Runs from "./pages/Runs.jsx";
 import Stations from "./pages/Stations.jsx";
 import Cluster from "./pages/Cluster.jsx";
+import Designer from "./pages/Designer.jsx";
 import { useApi } from "./useApi.js";
 import "./styles.css";
 
@@ -18,7 +19,7 @@ import "./styles.css";
 const NAV = [
   ["Monitor", [["/dashboard", "Dashboard", "gauge"], ["/", "Overview", "home"]]],
   ["Tests", [["/presets", "Presets", "file"], ["/runs", "Runs", "activity"]]],
-  ["Hardware", [["/cluster", "Cluster", "cluster"], ["/stations", "Stations", "server"]]],
+  ["Hardware", [["/cluster", "Cluster", "cluster"], ["/designer", "Designer", "edit"], ["/stations", "Stations", "server"]]],
 ];
 
 // Whether the cluster is up, on every page.
@@ -40,6 +41,40 @@ function ClusterStatus() {
       <span className="side-dot" aria-hidden="true" />
       {text}
     </Link>
+  );
+}
+
+// Light, dark, or whatever the system uses. The choice is kept in this
+// browser; index.html applies it before the first paint.
+const THEMES = [["system", "System", "screen"], ["light", "Light", "sun"], ["dark", "Dark", "moon"]];
+
+function ThemeSwitch() {
+  const [theme, setTheme] = useState(() => {
+    try {
+      return localStorage.getItem("teststation.theme") ?? "system";
+    } catch {
+      return "system";
+    }
+  });
+  useEffect(() => {
+    const root = document.documentElement;
+    if (theme === "system") root.removeAttribute("data-theme");
+    else root.setAttribute("data-theme", theme);
+    try {
+      localStorage.setItem("teststation.theme", theme);
+    } catch {
+      /* Storage blocked: the theme still applies until the page closes. */
+    }
+  }, [theme]);
+  return (
+    <div className="segmented theme-switch" role="radiogroup" aria-label="Theme">
+      {THEMES.map(([value, label, icon]) => (
+        <button key={value} type="button" role="radio" aria-checked={theme === value} title={label}
+          className={theme === value ? "on" : ""} onClick={() => setTheme(value)}>
+          <Icon name={icon} size={14} />{label}
+        </button>
+      ))}
+    </div>
   );
 }
 
@@ -68,6 +103,7 @@ function Layout({ children }) {
             </div>
           ))}
         </div>
+        <ThemeSwitch />
         <ClusterStatus />
       </nav>
       <main className="content">{children}</main>
@@ -97,6 +133,7 @@ createRoot(document.getElementById("root")).render(
           <Route path="/runs" element={<Runs />} />
           <Route path="/runs/:file" element={<Runs />} />
           <Route path="/cluster" element={<Cluster />} />
+          <Route path="/designer" element={<Designer />} />
           <Route path="/stations" element={<Stations />} />
           <Route path="*" element={<NotFound />} />
         </Routes>

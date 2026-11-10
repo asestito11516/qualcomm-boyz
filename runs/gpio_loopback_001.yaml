@@ -49,7 +49,7 @@ readings:
   time: '2026-10-19T09:14:02.031000+00:00'
 verdict:
   result: passed
-  evaluated_at: '2026-11-03T18:37:28.184335+00:00'
+  evaluated_at: '2026-11-03T22:07:17.740546+00:00'
   steps:
   - step: drive_high
     action: gpio_write

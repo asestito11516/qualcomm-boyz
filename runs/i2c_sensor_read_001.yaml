@@ -52,7 +52,7 @@ readings:
   time: '2026-10-19T10:02:11.015000+00:00'
 verdict:
   result: passed
-  evaluated_at: '2026-11-03T18:37:28.195334+00:00'
+  evaluated_at: '2026-11-03T22:07:17.751168+00:00'
   steps:
   - step: find_sensor
     action: i2c_scan
