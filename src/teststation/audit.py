@@ -40,6 +40,7 @@ import csv
 import io
 import sqlite3
 import sys
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -114,7 +115,7 @@ class AuditLog:
 
     #####################################################
     # Adds one entry and commits it straight away, so it survives a crash
-    # right after.
+    # right after. Set commit=False to include it in the caller's transaction.
     #
     # In:  run_id     - the run the entry belongs to (None if unknown)
     #      actor      - "agent" or "human"
@@ -128,10 +129,10 @@ class AuditLog:
     #
     #####################################################
     def record(self, run_id, actor, action, outcome, *, actor_name=None,
-               tier=None, approver=None, message_id=None):
+               tier=None, approver=None, message_id=None, commit=True):
         if actor not in ACTORS:
             raise ValueError(f"actor must be one of {ACTORS}, not {actor!r}")
-        with self.db:
+        with self.db if commit else nullcontext():
             self.db.execute(
                 "INSERT INTO audit_log (" + ", ".join(COLUMNS) + ")"
                 " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",

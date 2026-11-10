@@ -8,6 +8,10 @@ STEPS = ("execute", "measure", "classify", "report")
 MAX_MESSAGE_BYTES = 65536
 
 
+def next_message_id(message_id, step):
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, message_id + ':' + step))
+
+
 def validate(message):
     required = {"version", "message_id", "run_id", "step", "source", "target", "payload", "timestamp"}
     if not isinstance(message, dict) or set(message) != required:
@@ -17,10 +21,14 @@ def validate(message):
     for key in ("message_id", "run_id", "source"):
         if not isinstance(message[key], str) or not 1 <= len(message[key]) <= 128:
             raise ValueError(f"invalid {key}")
-    if message["target"] not in ROLES or message["step"] != STEPS[ROLES.index(message["target"])]:
-        raise ValueError("step does not match target role")
+    if message["target"] not in ROLES:
+        raise ValueError("unknown target role")
     index = ROLES.index(message["target"])
-    if message["source"] != ("client" if index == 0 else ROLES[index - 1]):
+    feedback = (message["source"], message["target"], message["step"]) == ("triage", "executor", "retry")
+    escalation = (message["source"], message["target"], message["step"]) == ("executor", "reasoner_reporter", "report")
+    if not feedback and message["step"] != STEPS[index]:
+        raise ValueError("step does not match target role")
+    if not (feedback or escalation) and message["source"] != ("client" if index == 0 else ROLES[index - 1]):
         raise ValueError("source does not match role pipeline")
     if not isinstance(message["payload"], dict):
         raise ValueError("payload must be an object")
@@ -37,9 +45,10 @@ def validate(message):
 
 
 def envelope(run_id, target, payload, source="client", message_id=None):
+    step = "retry" if target == "executor" and source == "triage" else STEPS[ROLES.index(target)]
     return validate({
         "version": 1, "message_id": message_id or str(uuid.uuid4()),
-        "run_id": run_id, "step": STEPS[ROLES.index(target)],
+        "run_id": run_id, "step": step,
         "source": source, "target": target, "payload": payload,
         "timestamp": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
     })

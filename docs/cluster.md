@@ -215,6 +215,26 @@ fail-closed defaults and rejects every pin command. Hardware is
 {"action": "read_pin", "arguments": {"pin": 3}}
 ```
 
+### Automatic retries (story 5.1)
+
+The four-role cluster retries `simulate_dut` when Triage classifies the run as
+`intermittent`. Passes, DUT defects, station/setup failures and unknown failures
+go directly to reporting. Pin commands and approval-gated actions are outside
+the automatic retry policy.
+
+The limit is the smaller of 10 automatic retries and the Executor's
+`max_retries`. The original execution is attempt 1. Retries wait 1, 2, 4, 8,
+then 16 seconds, with a 30-second ceiling on subsequent delays. The Executor
+checks the live station temperature and retry count before every re-execution.
+The example station files allow two retries. Without a limits file the retry
+budget is zero.
+
+Each retry start records its attempt and retry numbers in the run's audit log.
+The queue and its deadlines survive a restart. An interrupted attempt consumes
+its slot and sends the run for operator review. A run that exhausts its budget
+or is blocked by the retry safety check also produces a final report and a
+**Needs you** dashboard item.
+
 ## Failure classifier (story 4.3)
 
 The Triage node puts each failed run in one category with a confidence
