@@ -5,7 +5,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
-from safe_hold import Controller, Limit, MemoryHardware
+from teststation.safe_hold import Controller, Limit, MemoryHardware
 
 
 class Inbox:
@@ -167,7 +167,7 @@ class SafeHoldTests(unittest.TestCase):
         self.assertTrue((self.root / 'hold-latch.json').exists())
 
     def test_interactive_demo_full_human_release(self):
-        from safe_hold.demo import main
+        from teststation.safe_hold.demo import main
         output = io.StringIO()
         commands = iter(['on', 'trip', 'on', 'read 25', 'release', 'status', 'quit'])
         def human_input(prompt):

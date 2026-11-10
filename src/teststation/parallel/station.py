@@ -1,9 +1,9 @@
 """
 One test station. Every node runs this same file; only the config differs.
 
-    python -m parallel_stations.station --config parallel_stations/config/station_1.json
+    python -m teststation parallel-station --config config/parallel/station_1.json
 
-A station config names three things (see config/station_1.json):
+A station config names three things (see config/parallel/station_1.json):
 
     station_id  how results are tagged, e.g. "station-1"
     device      the device under test wired to this node
@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import Any
 
 
-logger = logging.getLogger("parallel_stations")
+logger = logging.getLogger("teststation.parallel")
 
 # Port every station listens on by default. Each station is its own board,
 # so they can all share it; use --port to run two on one machine.
@@ -222,7 +222,7 @@ def make_server(station: Station, host: str = "0.0.0.0", port: int = DEFAULT_POR
 
 
 def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(prog="parallel_stations.station")
+    parser = argparse.ArgumentParser(prog="teststation parallel-station")
     parser.add_argument("--config", required=True, help="this node's station config JSON")
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)

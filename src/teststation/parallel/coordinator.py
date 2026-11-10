@@ -1,10 +1,10 @@
 """
 Runs one batch on every station at the same time.
 
-    python -m parallel_stations.coordinator --preset presets/gpio_loopback.yaml
+    python -m teststation parallel-batch --preset presets/gpio_loopback.yaml
 
 Steps:
-    1. discover  ask each address in config/coordinator.json for /health and
+    1. discover  ask each address in config/parallel/coordinator.json for /health and
                  keep the ones that answer, keyed by the station_id they report
     2. dispatch  send the same preset to every discovered station, one
                  thread per station, so all stations run concurrently
@@ -12,7 +12,7 @@ Steps:
                  safe-stops or cannot be reached gets its own record and
                  never holds up the others
 
-For real boards, change the addresses in coordinator.json to each UNO Q's
+For real boards, change the addresses in config/parallel/coordinator.json to each UNO Q's
 address on port 8801.
 """
 
@@ -26,9 +26,9 @@ from pathlib import Path
 from typing import Any
 
 
-logger = logging.getLogger("parallel_stations")
+logger = logging.getLogger("teststation.parallel")
 
-CONFIG = Path(__file__).with_name("config") / "coordinator.json"
+CONFIG = Path("config") / "parallel" / "coordinator.json"
 
 
 def _request(url: str, body: dict[str, Any] | None = None, timeout: float = 2.0) -> dict[str, Any]:
@@ -102,8 +102,8 @@ def run_batch(
 def load_preset(path: str | Path) -> dict[str, Any]:
     """
     Read a preset file. Presets are YAML (scrum-15), so this needs PyYAML;
-    JSON is valid YAML, so a .json preset also works. Once scrum-15 is
-    merged, teststation.load_preset can replace this to add validation.
+    JSON is valid YAML, so a .json preset also works. Not yet routed through
+    teststation.loader.load_preset, which would add schema validation.
     """
     import yaml  # imported here so the station side stays stdlib-only
 
@@ -111,7 +111,7 @@ def load_preset(path: str | Path) -> dict[str, Any]:
 
 
 def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(prog="parallel_stations.coordinator")
+    parser = argparse.ArgumentParser(prog="teststation parallel-batch")
     parser.add_argument("--preset", required=True, help="preset file to run on every station")
     parser.add_argument("--config", default=str(CONFIG), help="JSON with a 'stations' URL list")
     parser.add_argument("--batch-id", default=None)
