@@ -77,13 +77,20 @@ src/teststation/
 ├── summary.py gemini.py     plain-language summary across runs for a lead
 ├── audit.py                 append-only audit log of actions and approvals
 ├── server.py                Flask API, and serves the built web app
-├── cluster/                 UNO Q node roles, message contract, action tiers
+├── dashboard.py             dashboard summary for the web app
+├── communication_web.py     web API for the networked batch coordinator
+├── cluster/                 UNO Q node roles, message contract, action tiers,
+│                            health check, classifier, retries, batch stations
+├── parallel/                lightweight parallel batch station and coordinator
 ├── safety/                  per-station safety limits and safe executor
+├── safe_hold/               Safe-Hold latch with human-approved release
 ├── capture/                 raw node output store and log normalization
 └── run_state/               allowed actions in each state of a test run
 frontend/                    React web app (builds into src/teststation/web/)
 config/
 ├── cluster.json             which host and port runs each node role
+├── network.json             batch coordinator's station addresses
+├── parallel/                lightweight parallel runner configs
 └── stations/station_N.json  safety limits for each station
 presets/                     test presets (YAML)
 runs/                        example run files (YAML)
@@ -124,6 +131,9 @@ normal board operation does not require opening a shell on every board.
 | `teststation approve DB MESSAGE_ID [--by NAME]` | Operator approval for a tier 3 action. Local shell only. | [cluster.md](docs/cluster.md#action-permissions-scrum-21) |
 | `teststation audit DB... [--run ID] [--approver NAME] [-o FILE]` | Export the audit log of agent actions and approvals as CSV. | [cluster.md](docs/cluster.md#audit-log-scrum-31) |
 | `teststation safety-demo [--limits FILE]` | Interactive station safety limits demo. | [safety.md](docs/safety.md) |
+| `teststation safe-hold-demo [--data-dir DIR]` | Interactive Safe-Hold latch and human release demo. | [safe-hold.md](docs/safe-hold.md) |
+| `teststation station` / `coordinator` / `protocol-test` | Networked batch stations, their coordinator, and a real-TCP protocol test. | [parallel-stations.md](docs/parallel-stations.md#networked-batch-stations-scrum-37) |
+| `teststation parallel-station` / `parallel-batch` | Lightweight station server, and run one preset on every station at once. | [parallel-stations.md](docs/parallel-stations.md#lightweight-parallel-runner-scrum-49) |
 | `teststation capture dump\|errors` | Dump a node's raw output for a run, or show its ingestion errors. | [below](#log-capture) |
 
 `teststation COMMAND --help` lists each command's options.

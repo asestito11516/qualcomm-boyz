@@ -1,16 +1,13 @@
-# Safe-Hold station — standalone Python implementation
+# Safe-Hold station
 
-Requires Python 3.10 or newer. No third-party packages, network access, prior
-project files, or physical hardware are needed. All hardware is simulated.
+Lives in `src/teststation/safe_hold/`. Uses only the standard library; all
+hardware is simulated.
 
 ## Run the interactive demo
 
-Extract the ZIP, open a terminal in the safe-hold-project folder, and run:
+From the repository root, with the package installed (`pip install -e .`):
 
-    python run_demo.py
-
-On Windows you can also double-click START_DEMO.bat. If your Python command is
-`python3`, use that instead of `python` throughout these instructions.
+    python -m teststation safe-hold-demo
 
 The demo prints station state, output state, safe pins, and any failures after
 commands. Enter these commands one at a time:
@@ -32,16 +29,16 @@ Other inputs: `read -1` tests a lower-limit breach; `read nan` tests an invalid
 reading; `off` disables output in READY; `retry` retries failed hardware safety
 actions during hold. Limits are inclusive: exactly 0 or 80 is allowed.
 
-Data is written to `demo-data/` by default. To choose a directory:
+Data is written to `data/safe-hold/` by default (git-ignored). To choose a directory:
 
-    python -m safe_hold.demo --data-dir my-station-data
+    python -m teststation safe-hold-demo --data-dir my-station-data
 
 Keep the same directory across restarts. A persisted hold is restored and still
 requires human approval. Startup always disables outputs and sets safe pins.
 
 ## Run tests
 
-    python -m unittest discover -s tests -v
+    python -m pytest tests/test_safe_hold.py -v
 
 The suite includes a simulated over-limit test and a complete scripted console
 interaction. It also covers lower limits, invalid numeric readings, normal
@@ -49,8 +46,6 @@ readings not clearing hold, rejected approval, default-deny authorization,
 release without restarting outputs, restart/corrupt-latch handling, repeated
 breaches, multiple sensors, failed hardware actions, failed storage/notification,
 and failed release auditing. Tests use isolated temporary directories.
-
-`TEST_RESULTS.txt` records the completed validation run.
 
 ## Behavior and artifacts
 
@@ -77,7 +72,7 @@ readings are treated as faults and represented by null in JSON.
 
 ## Future integration
 
-`safe_hold/controller.py` contains the reusable controller, the `Limit` value
+`teststation/safe_hold/controller.py` contains the reusable controller, the `Limit` value
 object, and structural `Hardware` and `Notifier` interfaces. Replace the memory
 hardware and file notifier with adapters for your station and alert delivery.
 No earlier implementation is imported, copied, or required.
@@ -120,9 +115,6 @@ hardware safety system.
 
 ## Files
 
-    run_demo.py                 Simple demo entry point
-    START_DEMO.bat              Windows console launcher
-    safe_hold/controller.py    Controller, interfaces, simulated adapters
-    safe_hold/demo.py          Interactive operator workflow
-    tests/test_safe_hold.py    Automated acceptance and failure tests
-    TEST_RESULTS.txt           Validation evidence
+    src/teststation/safe_hold/controller.py   Controller, interfaces, simulated adapters
+    src/teststation/safe_hold/demo.py         Interactive operator workflow
+    tests/test_safe_hold.py                   Automated acceptance and failure tests
