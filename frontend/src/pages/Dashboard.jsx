@@ -187,7 +187,7 @@ function NeedsYou({ attention, health }) {
               </>
             ) : (
               <>
-                <h3>Run stopped</h3>
+                <h3>{a.kind === "retry_escalated" ? "Retry needs review" : "Run stopped"}</h3>
                 <p>{a.text}</p>
                 <Link to="/cluster" className="small">Open the Cluster page</Link>
               </>

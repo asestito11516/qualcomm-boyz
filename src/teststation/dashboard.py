@@ -17,11 +17,10 @@ server.py fetches the data from the nodes and files; this file only
 puts it together, so it can be tested without a cluster.
 """
 
-import uuid
 from datetime import datetime, timezone
 
 from .cluster.classifier import TAGS
-from .cluster.contract import ROLES
+from .cluster.contract import ROLES, next_message_id
 from .cluster.health import STATION_TAG, problems
 
 # Where a run is, in words an operator needs no training to read. The
@@ -30,6 +29,7 @@ STATE_LABEL = {
     "run": "Running",
     "evaluate": "Measuring",
     "triage": "Classifying",
+    "retry": "Waiting to retry",
     "report": "Writing report",
     "await_approval": "Waiting for your approval",
     "done": "Finished",
@@ -60,7 +60,7 @@ def message_chain(message_id):
     chain = {}
     for role in ROLES:
         chain[role] = message_id
-        message_id = str(uuid.uuid5(uuid.NAMESPACE_URL, message_id + ":" + role))
+        message_id = next_message_id(message_id, role)
     return chain
 
 
@@ -92,15 +92,27 @@ def _when(text):
 #####################################################
 def follow_runs(results):
     rows = {role: {row["message_id"]: row for row in (results.get(role) or [])} for role in ROLES}
+    executor_rows = rows["executor"].values()
+    latest_retry = {row["retry_of"]: row for row in executor_rows if row.get("retry_of")}
     runs = []
-    for first in (results.get("executor") or []):
+    for first in executor_rows:
+        if "retry_of" in first:
+            continue
         run = {"run_id": first.get("run_id"), "message_id": first["message_id"],
                "received_at": first.get("received_at"), "action": first.get("action"),
                "role": None, "detail": "", "verdict": None}
         chain = message_chain(first["message_id"])
-        for role, message_id in chain.items():
+        retry = latest_retry.get(first["message_id"])
+        if retry:
+            report_id = chain["reasoner_reporter"]
+            chain = message_chain(retry["message_id"])
+            chain["reasoner_reporter"] = report_id
+            if ((retry.get("payload") or {}).get("retry") or {}).get("escalated"):
+                del chain["monitor"], chain["triage"]
+        steps = list(chain)
+        for index, (role, message_id) in enumerate(chain.items()):
             row = rows[role].get(message_id)
-            later = ROLES[ROLES.index(role) + 1:]
+            later = steps[index + 1:]
             if row is None and results.get(role) is None and any(chain[r] in rows[r] for r in later):
                 # This node is offline now, but the run already got past it.
                 continue
@@ -114,7 +126,7 @@ def follow_runs(results):
                 continue
             run["role"] = role
             if row["state"] == "pending":
-                run["state"] = _ROLE_STATE[role]
+                run["state"] = "retry" if row.get("retry_of") else _ROLE_STATE[role]
             elif row["state"] == "awaiting_approval":
                 run["state"] = "await_approval"
                 run["detail"] = f"tier 3 action {first.get('action')} needs a local operator approval"
@@ -133,6 +145,8 @@ def follow_runs(results):
                 "tag": triage.get("tag") or TAGS.get(triage.get("classification")),
                 "summary": (report.get("report") or {}).get("summary", ""),
             }
+            if (report.get("report") or {}).get("retry_escalated"):
+                run["escalated"] = True
         run["label"] = STATE_LABEL[run["state"]]
         if run["state"] == "error":
             run["label"] = f"Stopped by an error at the {run['role']}"
@@ -218,7 +232,13 @@ def build_dashboard(nodes, results, health, run_files, n=DEFAULT_VERDICTS):
             "action": "Fix these, then check again: " + "; ".join(problems(health)) + ".",
         })
     for run in runs:
-        if run["state"] == "error":
+        if run.get("escalated"):
+            attention.append({
+                "kind": "retry_escalated", "tone": "warn", "run_id": run["run_id"],
+                "text": f"Run {run['run_id']}. {run['verdict']['summary']}",
+                "action": "Open the Cluster page to review the run evidence and retry audit.",
+            })
+        elif run["state"] == "error":
             attention.append({
                 "kind": "error", "tone": "bad",
                 "text": f"Run {run['run_id']} stopped with an error {run['detail']}.",
