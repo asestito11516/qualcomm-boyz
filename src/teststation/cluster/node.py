@@ -3,17 +3,18 @@ import argparse
 import json
 import sqlite3
 import threading
+import time
 import urllib.parse
 import urllib.request
-import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from .contract import MAX_MESSAGE_BYTES, ROLES, envelope, validate
+from .contract import MAX_MESSAGE_BYTES, ROLES, envelope, next_message_id, validate
 from .health import RunBlocked
 from .roles import process, self_test
 from .orchestrator import ApprovalRequired, Orchestrator
-from ..safety import SafeCommandExecutor, SafetyValidator, load_limits
+from .retry import MAX_RETRIES, backoff_seconds, eligible
+from ..safety import SafeCommandExecutor, SafetyValidator, SafetyViolation, load_limits
 from ..safety.mock_hardware import MockHardware
 
 
@@ -37,6 +38,8 @@ class Node:
                 state TEXT NOT NULL DEFAULT 'pending', result TEXT, error TEXT);
             CREATE TABLE IF NOT EXISTS outbox (
                 id TEXT PRIMARY KEY, body TEXT NOT NULL, delivered INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS retry_jobs (
+                id TEXT PRIMARY KEY, ready_at REAL NOT NULL, started INTEGER NOT NULL DEFAULT 0);
         """)
         saved = self.db.execute("SELECT role FROM metadata").fetchone()
         if saved and saved[0] != role:
@@ -49,13 +52,15 @@ class Node:
 
     def receive(self, message):
         validate(message)
-        if message["target"] != self.role:
+        if message["target"] != self.role or (message["step"] == "retry" and not self.forward):
             raise ValueError("message addressed to another role")
         body = json.dumps(message, sort_keys=True, allow_nan=False)
         with self.lock, self.db:
             existing = self.db.execute("SELECT body FROM inbox WHERE id=?", (message["message_id"],)).fetchone()
             if existing and existing[0] != body:
                 raise ValueError("message_id reused with different content")
+            if not existing and message["step"] == "retry":
+                self._validate_retry_feedback(message)
             self.db.execute("INSERT OR IGNORE INTO inbox(id,body) VALUES (?,?)", (message["message_id"], body))
         return {"accepted": True, "duplicate": existing is not None, "message_id": message["message_id"]}
 
@@ -68,6 +73,9 @@ class Node:
             results.append({"message_id": message_id, "run_id": message["run_id"],
                             "received_at": message["timestamp"], "action": message["payload"].get("action"),
                             "state": state, "payload": json.loads(result) if result else None, "error": error})
+            if message["step"] == "retry":
+                retry = message["payload"].get("retry")
+                results[-1]["retry_of"] = retry.get("root_message_id") if isinstance(retry, dict) else None
         return results
 
     def audit(self, run_id=None, approver=None):
@@ -75,24 +83,137 @@ class Node:
         with self.lock:
             return self.orchestrator.audit.entries(run_id, approver)
 
+    def _complete(self, message_id, payload, outgoing=None, escalation=None):
+        # Completion and the next message commit together.
+        with self.lock, self.db:
+            if escalation is not None:
+                self.orchestrator.audit.record(
+                    outgoing["run_id"], "agent", "retry_escalated", escalation,
+                    actor_name=self.role, message_id=message_id, commit=False)
+            if outgoing:
+                self.db.execute("INSERT OR IGNORE INTO outbox(id,body) VALUES (?,?)",
+                                (outgoing["message_id"], json.dumps(outgoing)))
+            self.db.execute("UPDATE inbox SET state='done',result=? WHERE id=?",
+                            (json.dumps(payload), message_id))
+
+    def _outgoing(self, message, payload):
+        if not self.forward or self.role == "reasoner_reporter":
+            return None
+        message_id = message["message_id"]
+        target = ROLES[ROLES.index(self.role) + 1]
+        outgoing_id = next_message_id(message_id, self.role)
+        retry = payload.get("retry")
+        if self.role == "triage" and isinstance(retry, dict) and "root_message_id" in retry:
+            if eligible(payload["triage"]):
+                target, outgoing_id = "executor", next_message_id(message_id, "retry")
+            else:
+                outgoing_id = self._report_id(retry["root_message_id"])
+        return envelope(message["run_id"], target, payload, self.role, outgoing_id)
+
+    @staticmethod
+    def _report_id(root_id):
+        for role in ROLES[:-1]:
+            root_id = next_message_id(root_id, role)
+        return root_id
+
+    def _validate_retry_feedback(self, message):
+        message_id, run_id, feedback = message["message_id"], message["run_id"], message["payload"]
+        retry = feedback["retry"]
+        root_id, previous_id = retry["root_message_id"], retry["executor_message_id"]
+        if not isinstance(root_id, str) or not isinstance(previous_id, str) or type(retry["attempt"]) is not int:
+            raise ValueError("invalid retry origin")
+        root = self.db.execute("SELECT body FROM inbox WHERE id=? AND state='done'", (root_id,)).fetchone()
+        previous = self.db.execute("SELECT result FROM inbox WHERE id=? AND state='done'", (previous_id,)).fetchone()
+        triage_id = next_message_id(next_message_id(previous_id, "executor"), "monitor")
+        if not root or not previous or message_id != next_message_id(triage_id, "retry"):
+            raise ValueError("retry does not match an executed attempt")
+        original = json.loads(root[0])
+        previous_payload = json.loads(previous[0])
+        if (original["step"] != "execute" or original["run_id"] != run_id
+                or original["payload"].get("action", "simulate_dut") != "simulate_dut"
+                or retry != previous_payload.get("retry") or not eligible(feedback["triage"])):
+            raise ValueError("retry does not match an eligible simulated run")
+
+    def _retry(self, message):
+        message_id, run_id, feedback = message["message_id"], message["run_id"], message["payload"]
+        retry = feedback["retry"]
+        root_id = retry["root_message_id"]
+        retry_number = retry["attempt"]
+        limit = min(MAX_RETRIES, self.station.validator.limits.max_retries)
+        job = self.db.execute("SELECT ready_at,started FROM retry_jobs WHERE id=?", (message_id,)).fetchone()
+        started = bool(job and job[1])
+        stop_reason = None
+        if started:
+            # A process stopped after starting this attempt. Its budget remains spent.
+            stop_reason = "Retry execution was interrupted"
+        elif retry_number > limit:
+            stop_reason = f"Retry limit reached ({limit} automatic retries allowed)"
+        elif not job:
+            with self.db:
+                self.db.execute("INSERT OR IGNORE INTO retry_jobs(id,ready_at) VALUES (?,?)",
+                                (message_id, time.time() + backoff_seconds(retry_number)))
+            return
+        elif time.time() < job[0]:
+            return
+        else:
+            try:
+                temperature = self.station.hardware.get_temperature_c()
+            except Exception as exc:
+                stop_reason = f"Unable to verify station temperature: {exc}"
+            else:
+                try:
+                    self.station.validator.validate({"action": "retry_test", "retry_count": retry_number},
+                                                    temperature)
+                except SafetyViolation as exc:
+                    stop_reason = f"Station safety blocked retry: {exc}"
+
+            if stop_reason is None:
+                original = json.loads(self.db.execute("SELECT body FROM inbox WHERE id=?", (root_id,)).fetchone()[0])
+                with self.db:
+                    claimed = self.db.execute("UPDATE retry_jobs SET started=1 WHERE id=? AND started=0",
+                                              (message_id,)).rowcount
+                    if not claimed:
+                        return
+                    self.orchestrator.audit.record(
+                        run_id, "agent", "retry", f"started attempt {retry_number + 1} (retry {retry_number})",
+                        actor_name=self.role, message_id=message_id, commit=False)
+                try:
+                    payload = process(self.role, original | {"message_id": message_id},
+                                      self.orchestrator, self.station)
+                    payload["retry"] = {"root_message_id": root_id, "executor_message_id": message_id,
+                                        "attempt": retry_number + 1}
+                    outgoing = self._outgoing(message, payload)
+                except Exception as exc:
+                    stop_reason = f"Retry execution failed: {exc}"
+                    started = True
+                else:
+                    self._complete(message_id, payload, outgoing)
+                    return
+
+        attempts = retry_number + int(started)
+        payload = {**feedback, "retry": {**retry, "attempt": attempts, "escalated": True, "reason": stop_reason}}
+        outgoing = envelope(run_id, "reasoner_reporter", payload, self.role, self._report_id(root_id))
+        self._complete(message_id, payload, outgoing, escalation=f"after {attempts} attempts: {stop_reason}")
+
     def tick(self):
         with self.lock:
             pending = self.db.execute("SELECT id,body FROM inbox WHERE state='pending'").fetchall()
         for message_id, body in pending:
             message = json.loads(body)
             try:
+                if message["step"] == "retry":
+                    with self.lock:
+                        state = self.db.execute("SELECT state FROM inbox WHERE id=?", (message_id,)).fetchone()[0]
+                        if state == "pending":
+                            self._retry(message)
+                    continue
                 payload = process(self.role, message, self.orchestrator, self.station)
-                outgoing = None
-                index = ROLES.index(self.role)
-                if self.forward and index < len(ROLES) - 1:
-                    outgoing = envelope(message["run_id"], ROLES[index + 1], payload, self.role,
-                                        str(uuid.uuid5(uuid.NAMESPACE_URL, message_id + ':' + self.role)))
-                with self.lock, self.db:
-                    # Completion and the next message commit atomically.
-                    if outgoing:
-                        self.db.execute("INSERT OR IGNORE INTO outbox(id,body) VALUES (?,?)",
-                                        (outgoing["message_id"], json.dumps(outgoing)))
-                    self.db.execute("UPDATE inbox SET state='done',result=? WHERE id=?", (json.dumps(payload), message_id))
+                if self.role == "executor":
+                    payload.pop("retry", None)
+                    if self.forward and payload.get("action", "simulate_dut") == "simulate_dut":
+                        payload["retry"] = {"root_message_id": message_id, "executor_message_id": message_id,
+                                            "attempt": 1}
+                self._complete(message_id, payload, self._outgoing(message, payload))
             except RunBlocked as exc:
                 # Keeps the payload, so the record still holds the health result.
                 with self.lock, self.db:

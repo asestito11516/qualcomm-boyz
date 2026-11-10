@@ -134,12 +134,22 @@ def process(role, message, orchestrator, station=None):
             summary += f" Tagged {tag}."
         if "health" not in payload:
             summary += " No pre-run station health check was recorded."
+        retry = payload.get("retry")
+        if not isinstance(retry, dict):
+            retry = {}
+        escalated = retry.get("escalated") is True
+        if escalated:
+            summary += f" Operator review needed after {retry['attempt']} attempts. {retry['reason']}."
+        elif retry.get("attempt", 1) > 1:
+            summary += f" Finished after {retry['attempt']} attempts."
         payload["report"] = {
             "summary": summary, "tag": tag,
             "evidence": (["payload.health"] if "health" in payload else [])
                         + ["payload.execution", "payload.reference", "payload.triage"],
             "method": "template_v1", "requires_human_review": True,
         }
+        if escalated:
+            payload["report"]["retry_escalated"] = True
     else:
         raise ValueError("unknown role")
     return payload
