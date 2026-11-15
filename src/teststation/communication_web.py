@@ -1,4 +1,4 @@
-"""Presentation-only adapter for the existing coordinator HTTP API.
+"""Presentation adapter for the station coordinator and four-role demo.
 
 Protocol validation, batch admission, execution, liveness, and run logging stay
 in the unchanged cluster services. The browser uses same-origin Flask routes
@@ -6,14 +6,17 @@ so a coordinator on another UNO Q does not require CORS changes.
 """
 from datetime import datetime, timezone
 from functools import wraps
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 import json
 from urllib.error import HTTPError
 from urllib.parse import quote, urlsplit
 import uuid
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, current_app, jsonify, request
 
-from .cluster.protocol import batch, request as network_request
+from .cluster.contract import ROLES
+from .cluster.protocol import batch, cluster_endpoints, request as network_request, station_request
 
 communication = Blueprint("communication", __name__, url_prefix="/api/communication")
 
@@ -118,3 +121,32 @@ def rejection_check():
             return jsonify(error=f"Expected HTTP 400; coordinator returned HTTP {exc.code}.", response=response), 502
         return jsonify(rejected=True, http_status=400, checked_at=now(), sent=sent, response=response)
     return jsonify(rejected=False, http_status=200, checked_at=now(), sent=sent, response=response)
+
+
+@communication.get("/pipeline/<run_id>")
+def pipeline(run_id):
+    path = Path(current_app.config["COMMUNICATION_CLUSTER_CONFIG"])
+    try:
+        endpoints = cluster_endpoints(json.loads(path.read_text(encoding="utf-8"))) if path.is_file() else {}
+    except (OSError, ValueError, KeyError) as exc:
+        return jsonify(error=f"Could not read the communication cluster configuration: {exc}"), 500
+
+    def inspect(role):
+        urls = endpoints.get(role)
+        status = {"role": role, "online": False, "result": None, "deliveries": []}
+        if not urls:
+            return {**status, "error": "Role missing from cluster.json"}
+        try:
+            query = "?run_id=" + quote(run_id, safe="")
+            _, rows = station_request(urls, "/results" + query, timeout=1)
+            _, deliveries = station_request(urls, "/deliveries" + query, timeout=1)
+        except HTTPError as exc:
+            with exc:
+                return {**status, "error": f"Node returned HTTP {exc.code}. Restart it with the current code."}
+        except (OSError, ValueError) as exc:
+            return {**status, "error": str(exc)}
+        result = next((row for row in rows if row["run_id"] == run_id), None)
+        return {**status, "online": True, "result": result, "deliveries": deliveries}
+
+    with ThreadPoolExecutor(max_workers=len(ROLES)) as pool:
+        return jsonify(run_id=run_id, roles=list(pool.map(inspect, ROLES)))

@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 
 import { api } from "../api.js";
-import { Badge, Callout, Card, ErrorBox, Icon } from "../components.jsx";
+import { Badge, Callout, Card, ErrorBox, Icon, PageHeader } from "../components.jsx";
+
+import PipelineCommunication from "./PipelineCommunication.jsx";
 
 const DEFAULT_COORDINATOR = "http://station-1.local:9200";
 const labels = { pending: "Waiting for ACK", acknowledged: "Acknowledged", passed: "Passed", failed: "Failed", unreachable: "Unreachable" };
@@ -147,6 +149,8 @@ export default function StationCommunication() {
 
   return (
     <div className="communication">
+      <PageHeader title="Station Communication" />
+      <PipelineCommunication />
       <Card icon="cluster" title="Live station communication" actions={<Badge status={connected ? "online" : "offline"}>{connected ? "Connected" : connecting ? "Connecting" : "Not connected"}</Badge>}>
         <p className="muted communication-intro">Send one batch, then inspect the messages each station actually returns.</p>
         <form className="communication-connect" onSubmit={connect}>

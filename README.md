@@ -121,6 +121,64 @@ cd frontend && npm run dev   # then open http://localhost:5173
 The API is in `src/teststation/server.py` (every address is listed at the
 top of the file) and tested in `tests/test_server.py`.
 
+## Parallel station networking
+
+The coordinator discovers the stations listed in `config/network.json` by
+station ID and dispatches a batch to them concurrently. Stations can also
+read a peer's result for a run they have both received. Use the same
+configuration file on the coordinator and each station.
+
+On a lab network, replace the loopback URLs with the boards' reachable IPv4
+addresses or hostnames. For a board connected by Ethernet and Wi-Fi, list
+both addresses under the same station ID, with the preferred address first:
+
+```json
+{
+  "stations": {
+    "station_1": ["http://192.168.10.21:9101", "http://192.168.20.21:9101"],
+    "station_2": ["http://192.168.10.22:9102", "http://192.168.20.22:9102"]
+  }
+}
+```
+
+Use a single URL for a station with one reachable address. On each board,
+start one station process for its ID and port, using its own data directory.
+Bind to `0.0.0.0` to accept IPv4 connections on both interfaces. Ethernet
+and Wi-Fi addresses for the same station must reach that same process and
+database. Run these services on a trusted lab network with routing and
+firewall rules that allow each board and the coordinator to reach the others.
+
+```bash
+teststation station --config config/network.json --station-id station_1 --port 9101 --host 0.0.0.0 --data-dir data/station_1
+teststation station --config config/network.json --station-id station_2 --port 9102 --host 0.0.0.0 --data-dir data/station_2
+teststation coordinator --config config/network.json --host 0.0.0.0
+```
+
+After submitting a batch, query station 1 for station 2's result. Station 1
+contacts station 2 directly and returns the existing v1 result envelope or
+a pending response, and logs the completed read in its `station.jsonl`.
+
+```bash
+curl 'http://192.168.10.21:9101/peer-result?station_id=station_2&run_id=RUN_ID'
+```
+
+Run the full acceptance test before a demo:
+
+```bash
+teststation protocol-test
+teststation protocol-test --host LOCAL_IPV4
+teststation protocol-test --coordinator http://COORDINATOR_IP:9200 --log data/network/live-protocol-test.jsonl
+```
+
+The first command starts four local stations and a coordinator, tests
+concurrent dispatch, direct peer reads, alternate addresses, and a mid-run
+station loss, and writes the verdict to `data/network/protocol-test.jsonl`.
+The second runs the same local test bound to a specific interface address.
+The live smoke test sends a simulated batch and verifies coordinator results
+and direct reads between the running boards. To check each physical link,
+run it with the address configuration for that link. Live mode leaves the
+stations running.
+
 ## How the parts fit together
 
 ```text

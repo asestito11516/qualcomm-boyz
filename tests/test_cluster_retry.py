@@ -1,6 +1,4 @@
 """Exercise the retry policy through the same inbox/outbox path as the cluster."""
-import io
-import json
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -26,13 +24,13 @@ def cluster(tmp_path, monkeypatch):
 
     nodes = {role: open_node(role) for role in ROLES}
 
-    def deliver(request, timeout):
-        message = json.loads(request.data)
+    def deliver(endpoints, path, message, timeout):
+        assert path == "/messages"
         ack = nodes[message["target"]].receive(message)
         assert nodes[message["target"]].receive(message)["duplicate"]
-        return io.BytesIO(json.dumps(ack).encode())
+        return endpoints, ack
 
-    monkeypatch.setattr(node_module.urllib.request, "urlopen", deliver)
+    monkeypatch.setattr(node_module, "station_request", deliver)
 
     def cycle():
         for role in ROLES:

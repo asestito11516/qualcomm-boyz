@@ -48,6 +48,8 @@ export const api = {
 
   dashboard: (n) => call("GET", `/api/dashboard?n=${encodeURIComponent(n)}`),
 
+  communicationPipeline: (runId) =>
+    call("GET", `/api/communication/pipeline/${encodeURIComponent(runId)}`),
   communicationStations: (coordinator) =>
     call("GET", `/api/communication/stations?coordinator=${encodeURIComponent(coordinator)}`),
   communicationBatch: (coordinator, scenario) =>
