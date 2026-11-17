@@ -1,16 +1,23 @@
-// Experimental: lay the cluster out by hand. Nodes are dragged around a
-// canvas, wired output to input, and each one is given a job and an
-// implementation (a built-in role, a Python function, an HTTP endpoint, a
-// shell command or a board sketch). The layout lives in this browser and
-// can be exported as JSON; the running cluster still uses the fixed
-// four-role pipeline in config/cluster.json until the backend reads it.
+// Lay the cluster out by hand. Nodes are dragged around a canvas, wired
+// output to input, and each one is given a job and an implementation (a
+// built-in role, a Python function, an HTTP endpoint, a shell command or a
+// board sketch).
+//
+// The layout is connected to the station configuration (SCRUM-53): it
+// opens from config/designer.json, built-in role nodes take their address
+// and station limits from config/cluster.json, and "Save to station"
+// writes both back (see src/teststation/designer.py). Unsaved edits are
+// kept in this browser as a draft until then.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { api } from "../api.js";
-import { Badge, Callout, Card, Icon, PageHeader, ROLE_LABEL } from "../components.jsx";
+import { Badge, Callout, Card, ErrorBox, Icon, PageHeader, ROLE_LABEL, Spinner } from "../components.jsx";
 import { useApi } from "../useApi.js";
 
-const STORAGE_KEY = "teststation.designer.v1";
+// Layouts made before the designer was connected to the station.
+const LEGACY_KEY = "teststation.designer.v1";
+// Unsaved edits, with the version of the saved configuration they start from.
+const DRAFT_KEY = "teststation.designer.draft.v2";
 const GRID = 20;
 const NODE_W = 200;
 const PORT_Y = 20; // the output port sits level with the node's title row
@@ -74,6 +81,7 @@ function makeNode(type, x, y, extra = {}) {
     y: snap(y),
     host: "",
     port: "",
+    limits: "", // a station limits file in config/stations/, for a built-in role
     inputs: makeInputs(t.inputs),
     impl: { ...t.impl },
     config: "{}",
@@ -116,28 +124,63 @@ function normalize({ nodes, edges }) {
   return { nodes: fixed, edges: wires };
 }
 
-// The pipeline the cluster runs today, as a starting layout.
-function defaultLayout(clusterNodes = []) {
+// The station file name a cluster.json "limits" entry points at:
+// "stations/station_1.json" -> "station_1.json".
+const limitsFile = (path) => String(path ?? "").replace(/^stations\//, "");
+
+// The pipeline the cluster runs today, as a starting layout, at the
+// addresses in cluster.json.
+function defaultLayout(cluster = {}) {
   const types = ["executor", "monitor", "triage", "reporter"];
   const nodes = types.map((type, i) => {
     const role = NODE_TYPES[type].impl.role;
-    const url = clusterNodes.find((n) => n.role === role)?.url ?? `http://127.0.0.1:${8711 + i}`;
-    const [, host = "127.0.0.1", port = ""] = url.match(/^https?:\/\/([^:/]+):?(\d*)/) ?? [];
-    return makeNode(type, 60 + i * 280, 120, { id: role, host, port });
+    const entry = cluster[role] ?? { host: "127.0.0.1", port: 8711 + i };
+    return makeNode(type, 60 + i * 280, 120,
+      { id: role, host: entry.host ?? "", port: String(entry.port ?? ""), limits: limitsFile(entry.limits) });
   });
   const edges = nodes.slice(1).map((n, i) => ({ id: newId("edge"), from: nodes[i].id, to: n.id, toPort: n.inputs[0].id, label: "" }));
   return { nodes, edges };
 }
 
-function loadSaved() {
+// cluster.json is what the nodes actually run with, so it wins over the
+// layout: the node for each role shows that role's address and limits,
+// even if cluster.json was edited by hand since the layout was saved.
+function withCluster({ nodes, edges }, cluster = {}) {
+  const taken = new Set();
+  return {
+    edges,
+    nodes: nodes.map((n) => {
+      const role = n.impl?.kind === "builtin" ? n.impl.role : null;
+      const entry = role && !taken.has(role) ? cluster[role] : null;
+      const node = { limits: "", ...n };
+      if (!entry) return node;
+      taken.add(role);
+      return { ...node, host: entry.host ?? "", port: String(entry.port ?? ""), limits: limitsFile(entry.limits) };
+    }),
+  };
+}
+
+function readLayout(key, pick = (v) => v) {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
+    const parsed = pick(JSON.parse(localStorage.getItem(key) ?? "null"));
     return Array.isArray(parsed?.nodes) && Array.isArray(parsed?.edges) ? normalize(parsed) : null;
   } catch {
     return null;
   }
+}
+
+// What the page opens with: the saved layout (or the default pipeline),
+// and the layout to edit, which is this browser's draft when there is one
+// for the same saved version.
+function opening(state) {
+  const saved = withCluster(state.layout ? normalize(state.layout) : defaultLayout(state.cluster), state.cluster);
+  const draft = readLayout(DRAFT_KEY, (d) => (d?.version === state.version ? d.layout : null));
+  // Layouts made before saving existed, picked up once as a draft.
+  const legacy = !state.layout && !draft ? readLayout(LEGACY_KEY) : null;
+  return {
+    server: { version: state.version, cluster: state.cluster, saved: JSON.stringify(saved) },
+    layout: draft ?? (legacy && withCluster(legacy, state.cluster)) ?? saved,
+  };
 }
 
 // Things worth fixing before this layout could run.
@@ -180,6 +223,15 @@ function problemsOf({ nodes, edges }) {
   }
   for (const [role, users] of Object.entries(roleUse)) {
     if (users.length > 1) problems.push({ text: `${users.length} nodes use the ${ROLE_LABEL[role]} role.` });
+  }
+  // The station needs every role, each at an address, to save.
+  for (const role of ROLES) {
+    if (!roleUse[role]) problems.push({ text: `No node runs the ${ROLE_LABEL[role]} role; the station needs all four.` });
+  }
+  for (const users of Object.values(roleUse)) {
+    for (const n of users) {
+      if (!n.host || !n.port) problems.push({ node: n.id, text: `${n.name}: needs a host and port for cluster.json.` });
+    }
   }
 
   const addrs = {};
@@ -267,6 +319,9 @@ function NodeBox({ node, selected, status, warn, fed, onPointerDown, onPortDown,
           {node.impl.kind === "builtin" && node.impl.role && ` · ${ROLE_LABEL[node.impl.role]}`}
         </span>
         {(node.host || node.port) && <span className="dz-node-addr">{node.host}{node.port && `:${node.port}`}</span>}
+        {node.impl.kind === "builtin" && node.limits && (
+          <span className="dz-node-addr" title="Station limits file">limits: {node.limits}</span>
+        )}
         {warn > 0 && <span className="dz-node-warn"><Icon name="alert" size={12} />{warn}</span>}
       </div>
     </div>
@@ -319,7 +374,39 @@ function InputsEditor({ inputs, fed, onChange }) {
   );
 }
 
-function Inspector({ node, edge, nodes, edges, onChange, onInputsChange, onEdgeChange, onDelete, onDuplicate }) {
+// Which station limits file a built-in role runs under, from
+// config/stations/. Only the executor drives pins, so only it is offered.
+function StationLimits({ node, stations, onChange }) {
+  if (node.impl.kind !== "builtin" || node.impl.role !== "executor") return null;
+  const list = stations ?? [];
+  const chosen = list.find((s) => s.file === node.limits);
+  const l = chosen?.limits;
+  return (
+    <>
+      <label>
+        <span>Station limits</span>
+        <select value={node.limits ?? ""} onChange={(e) => onChange({ limits: e.target.value })}>
+          <option value="">None: reject every pin command</option>
+          {node.limits && !chosen && <option value={node.limits}>{node.limits} (missing)</option>}
+          {list.map((s) => (
+            <option key={s.file} value={s.file} disabled={!s.valid}>
+              {s.limits?.station_id ?? s.file} · {s.file}{s.valid ? "" : " (invalid)"}
+            </option>
+          ))}
+        </select>
+      </label>
+      <p className="field-hint">
+        {l
+          ? `Up to ${l.max_voltage_v} V and ${l.max_current_a} A on pins ${l.allowed_pins.join(", ")}; ${l.temperature_ceiling_c} °C ceiling.`
+          : node.limits
+            ? "This file is not in config/stations/, so the station cannot be saved."
+            : "Without limits the executor fails closed: no pin command reaches hardware."}
+      </p>
+    </>
+  );
+}
+
+function Inspector({ node, edge, nodes, edges, stations, onChange, onInputsChange, onEdgeChange, onDelete, onDuplicate }) {
   const fed = new Set(edges.map((e) => e.toPort));
   if (edge) {
     const from = nodes.find((n) => n.id === edge.from);
@@ -433,6 +520,10 @@ function Inspector({ node, edge, nodes, edges, onChange, onInputsChange, onEdgeC
             onChange={(e) => onChange({ port: e.target.value.replace(/\D/g, "").slice(0, 5) })} />
         </label>
       </div>
+      {node.impl.kind === "builtin" && node.impl.role && (
+        <p className="field-hint">Saved to config/cluster.json as the {ROLE_LABEL[node.impl.role]} node's address.</p>
+      )}
+      <StationLimits node={node} stations={stations} onChange={onChange} />
       <label>
         <span>Parameters (JSON)</span>
         <textarea className="code-editor short" value={node.config} spellCheck={false}
@@ -451,9 +542,52 @@ function Inspector({ node, edge, nodes, edges, onChange, onInputsChange, onEdgeC
   );
 }
 
+const humanizeFirst = (text) => text.charAt(0).toUpperCase() + text.slice(1);
+
+const HEADER = {
+  title: "Cluster designer",
+  crumbs: "Hardware",
+  subtitle: "Lay out the nodes, wire them together and decide what each one does and how.",
+};
+
+// Loads the saved layout and cluster.json, then hands them to the editor.
+// Reloading starts a fresh editor on what is saved now.
 export default function Designer() {
+  const [state, setState] = useState(null);
+  const [error, setError] = useState(null);
+  const [generation, setGeneration] = useState(0);
+  const load = useCallback(async () => {
+    try {
+      setState(await api.designer());
+      setError(null);
+      setGeneration((g) => g + 1);
+    } catch (err) {
+      setError(err);
+    }
+  }, []);
+  useEffect(() => { load(); }, [load]);
+
+  if (!state) {
+    return (
+      <>
+        <PageHeader {...HEADER} />
+        <ErrorBox error={error} />
+        {!error && <Spinner label="Loading the station configuration" />}
+      </>
+    );
+  }
+  return <Editor key={generation} initial={state} onReload={load} />;
+}
+
+function Editor({ initial, onReload }) {
   const cluster = useApi(api.cluster, { interval: 5000 });
-  const [layout, setLayout] = useState(() => loadSaved() ?? defaultLayout());
+  const stations = useApi(api.stations);
+  const [start] = useState(() => opening(initial));
+  const [server, setServer] = useState(start.server); // what is saved: { version, cluster, saved }
+  const [layout, setLayout] = useState(start.layout);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState(null); // { message, problems, conflict }
+  const [notice, setNotice] = useState(null); // { tone, text }, shown for a few seconds
   const [selected, setSelected] = useState(null); // { kind: "node" | "edge", id }
   const [pending, setPending] = useState(null); // a wire being drawn: { from, x, y }
   const [importError, setImportError] = useState(null);
@@ -467,13 +601,51 @@ export default function Designer() {
   layoutRef.current = layout;
   const { nodes, edges } = layout;
 
+  const dirty = useMemo(() => JSON.stringify(layout) !== server.saved, [layout, server.saved]);
+
+  // Unsaved edits survive a refresh as a draft; a saved layout needs none.
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(layout));
+      if (dirty) localStorage.setItem(DRAFT_KEY, JSON.stringify({ version: server.version, layout }));
+      else localStorage.removeItem(DRAFT_KEY);
+      localStorage.removeItem(LEGACY_KEY);
     } catch {
-      /* Storage blocked: the layout still works until the page closes. */
+      /* Storage blocked: edits still work until the page closes. */
     }
-  }, [layout]);
+  }, [dirty, layout, server.version]);
+
+  const save = async () => {
+    setSaving(true);
+    setSaveError(null);
+    try {
+      const state = await api.saveDesigner(layout, server.version);
+      const saved = withCluster(normalize(state.layout), state.cluster);
+      setServer({ version: state.version, cluster: state.cluster, saved: JSON.stringify(saved) });
+      setLayout(saved);
+      setNotice({ tone: "good", text: "Saved. The nodes use the new cluster.json the next time they start." });
+    } catch (err) {
+      setSaveError({ message: err.message, problems: err.body?.problems ?? [], conflict: err.status === 409 });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const revert = () => {
+    if (!window.confirm("Throw away the changes since the last save?")) return;
+    setLayout(JSON.parse(server.saved));
+    setSelected(null);
+    setSaveError(null);
+  };
+
+  const reload = () => {
+    if (dirty && !window.confirm("Reloading throws away the changes since the last save. Reload?")) return;
+    try {
+      localStorage.removeItem(DRAFT_KEY);
+    } catch {
+      /* nothing saved to drop */
+    }
+    onReload();
+  };
 
   const online = useMemo(
     () => Object.fromEntries((cluster.data?.nodes ?? []).map((n) => [n.role, n.online ? "online" : "offline"])),
@@ -559,7 +731,6 @@ export default function Designer() {
     }));
   };
 
-  const [notice, setNotice] = useState(null);
   useEffect(() => {
     if (!notice) return undefined;
     const timer = setTimeout(() => setNotice(null), 3500);
@@ -590,9 +761,9 @@ export default function Designer() {
       if (!port) {
         port = inputs.find((p) => !fed.has(p.id))?.id;
         if (!port) {
-          setNotice(inputs.length
+          setNotice({ tone: "warn", text: inputs.length
             ? `Every input of ${name} is wired. Drop onto one to rewire it, or add an input.`
-            : `${name} has no inputs. Add one in its settings first.`);
+            : `${name} has no inputs. Add one in its settings first.` });
           return;
         }
       }
@@ -631,8 +802,8 @@ export default function Designer() {
   };
 
   const reset = () => {
-    if (!window.confirm("Replace this layout with the default four-node pipeline?")) return;
-    setLayout(defaultLayout(cluster.data?.nodes));
+    if (!window.confirm("Replace this layout with the default four-node pipeline? Nothing is saved until you save it.")) return;
+    setLayout(defaultLayout(server.cluster));
     setSelected(null);
   };
 
@@ -645,21 +816,40 @@ export default function Designer() {
 
   return (
     <>
-      <PageHeader title="Cluster designer" crumbs="Hardware · Experimental"
-        subtitle="Lay out the nodes, wire them together and decide what each one does and how."
+      <PageHeader {...HEADER}
         actions={(
           <>
             <button type="button" className="button" onClick={() => fileRef.current?.click()}><Icon name="file" size={16} />Import</button>
             <button type="button" className="button" onClick={exportJson}><Icon name="send" size={16} />Export JSON</button>
             <button type="button" className="button" onClick={reset}><Icon name="refresh" size={16} />Reset</button>
+            <button type="button" className="button primary" disabled={!dirty || saving} onClick={save}>
+              <Icon name="check" size={16} />{saving ? "Saving…" : "Save to station"}
+            </button>
             <input ref={fileRef} type="file" accept="application/json,.json" hidden onChange={importJson} />
           </>
         )} />
       {importError && <Callout tone="bad" role="alert">{importError}</Callout>}
-      {notice && <Callout tone="warn" role="status">{notice}</Callout>}
-      <Callout tone="info" title="A sandbox for now">
-        Layouts are saved in this browser only. The running cluster still follows config/cluster.json.
-      </Callout>
+      {notice && <Callout tone={notice.tone} role="status">{notice.text}</Callout>}
+      {saveError && (
+        <Callout tone="bad" role="alert" title={saveError.conflict ? "Saved by someone else" : "Not saved"}>
+          <p>{humanizeFirst(saveError.message)}.</p>
+          {saveError.problems.length > 0 && (
+            <ul className="dz-save-problems">{saveError.problems.map((p) => <li key={p}>{p}</li>)}</ul>
+          )}
+          {saveError.conflict && (
+            <button type="button" className="button small" onClick={reload}><Icon name="refresh" size={14} />Reload</button>
+          )}
+        </Callout>
+      )}
+      <div className="dz-status" role="status">
+        {dirty ? <Badge status="pending">Unsaved changes</Badge> : <Badge status="valid">Saved</Badge>}
+        <span className="muted small">
+          {dirty
+            ? "Kept in this browser until you save. Saving writes config/designer.json and the role addresses and station limits in config/cluster.json."
+            : "Built-in role nodes match config/cluster.json. Custom nodes and wiring are stored in config/designer.json; runs still pass through the four roles in order."}
+        </span>
+        {dirty && <button type="button" className="button small" onClick={revert}>Discard changes</button>}
+      </div>
 
       <Palette onAdd={(type) => addNode(type)} />
 
@@ -723,7 +913,7 @@ export default function Designer() {
 
         <aside className="dz-side">
           <Card title={selNode ? "Node" : selEdge ? "Wire" : "How to use"} icon={selNode ? NODE_TYPES[selNode.type]?.icon : selEdge ? "arrow" : "info"}>
-            <Inspector node={selNode} edge={selEdge} nodes={nodes} edges={edges}
+            <Inspector node={selNode} edge={selEdge} nodes={nodes} edges={edges} stations={stations.data}
               onInputsChange={(inputs) => setInputs(selNode.id, inputs)}
               onChange={(patch) => {
                 // Switching to a new type picks up its starting job and

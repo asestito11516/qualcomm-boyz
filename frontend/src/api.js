@@ -43,6 +43,10 @@ export const api = {
 
   stations: () => call("GET", "/api/stations"),
 
+  // The cluster designer's layout and the cluster.json it saves into.
+  designer: () => call("GET", "/api/designer"),
+  saveDesigner: (layout, version) => call("PUT", "/api/designer", { layout, version }),
+
   health: (fault) =>
     call("GET", "/api/health" + (fault && fault !== "none" ? `?simulated_fault=${encodeURIComponent(fault)}` : "")),
 

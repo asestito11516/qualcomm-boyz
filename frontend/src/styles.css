@@ -855,5 +855,7 @@ tr.subrow td { background: var(--surface-2); max-width: 0; }
 .dz-problems li { display: flex; gap: 0.4rem; align-items: flex-start; }
 .dz-problems li .icon { margin-top: 0.2rem; color: var(--warn); }
 .dz-problems li.muted .icon { color: var(--muted); }
+.dz-status { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; margin: 0 0 0.9rem; }
+.dz-save-problems { margin: 0.3rem 0 0.6rem; padding-left: 1.2rem; }
 .dz-link { font: inherit; text-align: left; padding: 0; border: 0; background: none; color: inherit; cursor: pointer; }
 .dz-link:hover { text-decoration: underline; }

@@ -303,13 +303,19 @@ def main(argv=None):
     parser.add_argument("--config", default="config/cluster.json")
     parser.add_argument("--data-dir", default="data/nodes")
     parser.add_argument("--limits", help="station limits file, e.g. config/stations/station_1.json "
-                                         "(default: fail-closed, no physical commands allowed)")
+                                         "(default: the role's \"limits\" in cluster.json, else "
+                                         "fail-closed, no physical commands allowed)")
     args = parser.parse_args(argv)
     config = json.loads(Path(args.config).read_text())
     endpoint = config[args.role]
     peers = {role: f"http://{settings['host']}:{settings['port']}" for role, settings in config.items()}
+    # A limits file set for this role in cluster.json (e.g. by the cluster
+    # designer) is relative to cluster.json's folder; --limits overrides it.
+    limits = args.limits
+    if limits is None and endpoint.get("limits"):
+        limits = Path(args.config).parent / endpoint["limits"]
     node = Node(args.role, str(Path(args.data_dir) / (args.role + ".sqlite3")), peers,
-                load_limits(args.limits) if args.limits else None)
+                load_limits(limits) if limits else None)
     server = ThreadingHTTPServer((endpoint.get("bind", endpoint["host"]), endpoint["port"]), handler_for(node))
     server.daemon_threads = True
     worker = threading.Thread(target=node.work, daemon=True)

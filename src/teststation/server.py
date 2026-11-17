@@ -13,6 +13,11 @@ server hands it to the browser. Everything the app shows comes from the
     POST /api/runs/<file>/evaluate    store the verdict in one run file
     GET  /api/runs/<file>/report      download one run's failure report (Markdown)
     GET  /api/stations                every station's safety limits
+    GET  /api/designer                the cluster designer's saved layout and
+                                      the cluster.json it maps onto
+    PUT  /api/designer                save a layout: designer.json, plus the
+                                      role addresses and station limits in
+                                      cluster.json; refused unless valid
     GET  /api/health                  run the station health check now
     GET  /api/dashboard?n=10          station status: nodes, health, runs in
                                       progress, last n verdicts, approvals
@@ -55,6 +60,7 @@ from .cluster.contract import ROLES, envelope
 from .cluster.health import STATION_TAG, check_station, explain, problems
 from .cluster.roles import SIMULATED_SAMPLES, SIMULATED_STATION_FAULTS
 from .dashboard import DEFAULT_VERDICTS, build_dashboard
+from .designer import LayoutError, load_state, save_layout, version
 from .cluster.evaluation import run_suite
 from .loader import _inspect, _summarise, scan_presets
 from .report import build_report
@@ -438,6 +444,37 @@ def create_app(presets_dir="presets", runs_dir="runs", config_dir="config"):
     @app.get("/api/stations")
     def stations():
         return jsonify(_stations_payload(config_dir / "stations"))
+
+    # Cluster designer (SCRUM-53) --------------------------------------
+
+    designer_lock = threading.Lock()
+
+    @app.get("/api/designer")
+    def designer():
+        try:
+            return jsonify(load_state(config_dir))
+        except ValueError as e:
+            abort(422, description=f"the saved configuration is not valid JSON: {e}")
+
+    @app.put("/api/designer")
+    def save_designer():
+        if request.content_length is not None and request.content_length > 1_000_000:
+            abort(400, description="layout must be smaller than 1 MB")
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            abort(400, description="send {\"layout\": {...}, \"version\": \"...\"}")
+        with designer_lock:
+            # Saving over a newer copy (another tab, or a hand edit of
+            # cluster.json) would lose it, so the page must start from the
+            # version it was given.
+            if body.get("version") != version(config_dir):
+                return jsonify({"error": "the station configuration changed since this page loaded it; "
+                                         "reload to see the new version", "problems": []}), 409
+            try:
+                return jsonify(save_layout(config_dir, body.get("layout")))
+            except LayoutError as e:
+                return jsonify({"error": "the layout cannot be saved to the station configuration",
+                                "problems": e.problems}), 422
 
     # Station health --------------------------------------------------
 

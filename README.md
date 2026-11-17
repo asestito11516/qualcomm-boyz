@@ -84,6 +84,7 @@ teststation serve            # then open http://127.0.0.1:8000
 | Presets | Browse presets, their steps, limits, runs and validity checks. Edit, duplicate or create a preset in a YAML editor that re-checks as you type and only saves a valid preset. |
 | Runs | Filter runs by result or by tag (station/setup or DUT), see each step's verdict, the out-of-range readings and the station health check taken before the run, and store verdicts (one run or all). |
 | Cluster | See which nodes are up and the station's health, send a run to the executor (any client action, with its policy tier and bounds shown, and optionally a simulated DUT or station fault; an unhealthy station blocks the run with the reason), and follow what each node processed, including the triage category, confidence and station/setup or DUT tag. |
+| Designer | Lay the cluster out as nodes and wires. The four built-in role nodes open at the addresses in `config/cluster.json`; give each its host and port and the executor its station limits file, then **Save to station** to write `config/cluster.json` (and the whole layout to `config/designer.json`). See [cluster.md](docs/cluster.md#cluster-designer-scrum-53). |
 | Stations | Each station's safety limits. |
 
 On **Cluster**, the **Classifier accuracy** panel runs a labeled demo suite,

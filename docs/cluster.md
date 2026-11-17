@@ -291,6 +291,35 @@ reference inputs replace the simulated monitor.
 The web app's Cluster page has a "Simulated fault" picker, and its Triage
 tab shows each result's category, confidence, scores and reasons.
 
+## Cluster designer (SCRUM-53)
+
+The **Designer** page (`/designer`) edits the station configuration:
+
+- It opens from `config/designer.json` (the saved layout) or, if there is
+  none yet, the four-role pipeline at the addresses in `config/cluster.json`.
+  `cluster.json` always wins for the built-in role nodes, so a hand edit
+  shows up in the designer.
+- **Save to station** (`PUT /api/designer`) writes the layout to
+  `config/designer.json` and, from the node whose implementation is each
+  built-in role, that role's `host`, `port` and optional `limits` to
+  `config/cluster.json`. Other keys such as `bind` are kept.
+- A save is refused (nothing is written) unless every role has exactly one
+  node with its own valid host and port, and any limits file is a valid
+  file in `config/stations/`. It is also refused if `cluster.json` or
+  `designer.json` changed since the page loaded them; reload to see the
+  new version. Unsaved edits are kept in the browser as a draft.
+- `teststation node` uses a role's `"limits"` (relative to the folder of
+  `cluster.json`) when `--limits` is not given, so the station limits chosen
+  for the executor in the designer take effect the next time it starts.
+
+```json
+{"executor": {"host": "127.0.0.1", "port": 8711, "limits": "stations/station_1.json"}}
+```
+
+Custom nodes (sensors, logic, HTTP or shell implementations) and the wiring
+are stored in `designer.json` only: runs still pass executor -> monitor ->
+triage -> reasoner_reporter in that order.
+
 ## Station health check (SCRUM-19)
 
 Before a run starts, the station checks itself, so a setup problem is
