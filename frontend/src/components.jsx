@@ -71,6 +71,9 @@ const ICON_PATHS = {
   wave: "M3 12c2-6 4-6 6 0s4 6 6 0 4-6 6 0",
   tag: "M3 12V4h8l10 10-8 8zM7.5 7.5h.01",
   chip: "M7 7h10v10H7zM9 3v4M15 3v4M9 17v4M15 17v4M3 9h4M3 15h4M17 9h4M17 15h4",
+  sun: circle(12, 12, 4) + "M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4",
+  moon: "M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z",
+  screen: "M3 5h18v11H3zM8 20h8M12 16v4",
 };
 
 export function Icon({ name, size = 18, className = "" }) {

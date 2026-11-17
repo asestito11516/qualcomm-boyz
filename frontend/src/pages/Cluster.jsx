@@ -6,6 +6,7 @@
 // browser cannot approve anything (see docs/cluster.md). The audit log at
 // the bottom shows who did what in each run, and who approved it.
 import { useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 
 import { api } from "../api.js";
 import {
@@ -478,7 +479,8 @@ export default function Cluster() {
   const [view, setView] = useState("communication");
   return (
     <>
-      <PageHeader title="Cluster" subtitle="Discover stations and exchange batches, or inspect the four-role agent pipeline." />
+      <PageHeader title="Cluster" subtitle="Discover stations and exchange batches, or inspect the four-role agent pipeline."
+        actions={<Link to="/designer" className="button"><Icon name="edit" size={16} />Open designer</Link>} />
       <div className="segmented wide" role="tablist" aria-label="Cluster view">
         <button type="button" role="tab" id="communication-tab" aria-controls="communication-panel"
           aria-selected={view === "communication"} className={`${view === "communication" ? "on" : ""}`}

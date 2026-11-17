@@ -4,6 +4,13 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Test Station</title>
+    <script>
+      // The theme switch's choice, applied before the page paints.
+      try {
+        const theme = localStorage.getItem("teststation.theme");
+        if (theme === "light" || theme === "dark") document.documentElement.setAttribute("data-theme", theme);
+      } catch {}
+    </script>
   </head>
   <body>
     <div id="root"></div>
