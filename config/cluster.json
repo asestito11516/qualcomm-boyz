@@ -1,6 +1,18 @@
 {
-  "executor": {"host": "127.0.0.1", "port": 8711},
-  "monitor": {"host": "127.0.0.1", "port": 8712},
-  "triage": {"host": "127.0.0.1", "port": 8713},
-  "reasoner_reporter": {"host": "127.0.0.1", "port": 8714}
+  "executor": {
+    "host": "127.0.0.1",
+    "port": 8711
+  },
+  "monitor": {
+    "host": "127.0.0.1",
+    "port": 8712
+  },
+  "triage": {
+    "host": "127.0.0.1",
+    "port": 8713
+  },
+  "reasoner_reporter": {
+    "host": "127.0.0.1",
+    "port": 8714
+  }
 }
