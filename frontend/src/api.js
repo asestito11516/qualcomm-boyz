@@ -36,6 +36,8 @@ export const api = {
   savePreset: (id, yaml) => call("PUT", `/api/presets/${encodeURIComponent(id)}`, { yaml }),
 
   runs: () => call("GET", "/api/runs"),
+  // One run's timeline, measurement chart, raw logs and triage (story 7.2).
+  runDetail: (file) => call("GET", `/api/runs/${encodeURIComponent(file)}/detail`),
   evaluateRun: (file) => call("POST", `/api/runs/${encodeURIComponent(file)}/evaluate`),
   evaluateAll: () => call("POST", "/api/runs/evaluate"),
   // An address, not a call: used as a link so the browser downloads the file.
