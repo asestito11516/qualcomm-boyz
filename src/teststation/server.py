@@ -25,6 +25,7 @@ server hands it to the browser. Everything the app shows comes from the
     POST /api/cluster/classifier-suite/baseline  record the latest report as baseline
     GET  /api/audit                   every node's audit log, merged by time
     GET  /api/audit/export            the same audit log as a CSV download
+    GET  /api/longrun                 every node's long-duration runs and trends
 
 Both audit addresses take optional ?run=RUN_ID&approver=NAME filters and
 only read the log; nothing in the browser can add to or change it.
@@ -270,6 +271,27 @@ def _audit_entries(peers, run_id=None, approver=None):
     # by time.
     entries.sort(key=lambda entry: entry["ts"])
     return entries, unreachable
+
+
+#####################################################
+# Collects the long runs (SCRUM-46) from every node. Each node keeps its
+# own long runs in its own database, so the server asks each one over
+# HTTP, the same way it reads the audit log.
+#
+# In:  peers - {role: base url} of every node in cluster.json
+# Out: (runs, unreachable): every node's long runs, each with a "node"
+#      key naming the role that holds it, and the roles that could not
+#      be asked (offline nodes)
+#
+#####################################################
+def _longruns(peers):
+    runs, unreachable = [], []
+    for role, url in peers.items():
+        try:
+            runs += [{**run, "node": role} for run in _node_request(url + "/longrun")]
+        except (OSError, ValueError):
+            unreachable.append(role)
+    return runs, unreachable
 
 
 #####################################################
@@ -600,6 +622,13 @@ def create_app(presets_dir="presets", runs_dir="runs", config_dir="config"):
         return Response(to_csv(entries), mimetype="text/csv", headers={
             "Content-Disposition": 'attachment; filename="audit_log.csv"',
         })
+
+    # Long-duration runs ------------------------------------------------
+
+    @app.get("/api/longrun")
+    def longrun():
+        runs, unreachable = _longruns(peers())
+        return jsonify({"runs": runs, "unreachable": unreachable})
 
     # The React app ---------------------------------------------------
 

@@ -340,6 +340,25 @@ def test_audit_names_offline_nodes(client, executor):
     assert body == {"entries": [], "unreachable": ["monitor"]}
 
 
+# Long-duration runs (SCRUM-46)
+
+def test_longrun_lists_runs_with_their_node(client, executor):
+    executor.longrun.start("soak-1", interval_s=60, max_drift=1, now=0)
+    executor.longrun.tick("soak-1", lambda: (True, {"temp": 20}), now=0)
+    body = client.get("/api/longrun").get_json()
+    [run] = body["runs"]
+    assert (run["node"], run["run_id"], run["samples"]) == ("executor", "soak-1", 1)
+    assert run["measures"] == {"temp": [[0, 20.0]]}
+    # The monitor in the executor fixture's cluster.json is not running.
+    assert body["unreachable"] == ["monitor"]
+
+
+def test_longrun_cannot_be_written_from_the_browser(client, executor):
+    for method in ("post", "put", "delete"):
+        response = getattr(client, method)("/api/longrun", json={"run_id": "x"})
+        assert response.status_code in (404, 405)
+
+
 def test_audit_cannot_be_written_from_the_browser(client, executor):
     for method in ("post", "put", "delete"):
         response = getattr(client, method)("/api/audit", json={"outcome": "approved"})

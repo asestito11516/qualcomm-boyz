@@ -167,6 +167,18 @@ class LongRun:
         return alerts
 
     #####################################################
+    # Lists the runs that are still sampling, so a node's worker knows
+    # which ones to tick.
+    #
+    # In:  nothing
+    # Out: a list of run ids
+    #
+    #####################################################
+    def running(self):
+        return [row[0] for row in self.db.execute(
+            "SELECT run_id FROM longrun WHERE state = ? ORDER BY rowid", (RUNNING,))]
+
+    #####################################################
     # Stops a run by hand. A stopped run takes no more samples; its
     # stored trend stays readable.
     #
@@ -208,6 +220,42 @@ class LongRun:
         samples = self.db.execute(
             "SELECT COUNT(DISTINCT ts) FROM longrun_samples WHERE run_id = ?", (run_id,)).fetchone()[0]
         return {"state": state, "stop_reason": reason, "samples": samples}
+
+    #####################################################
+    # Describes every long run in this database, for the web page. Read
+    # only. Each run lists its settings, its state, how many drift alerts
+    # it has raised, and the stored trend of each measurement.
+    #
+    # In:  max_points - how many of the newest samples to return per
+    #                   measurement, so a run of months stays small
+    # Out: a list of dicts, one per run, oldest run first, with the keys
+    #      run_id, interval_s, max_drift, stop_on_failure, state,
+    #      stop_reason, next_at, samples, alerts, and measures (a dict of
+    #      measurement name -> list of [time, value] pairs, oldest first)
+    #
+    #####################################################
+    def summary(self, max_points=500):
+        runs = []
+        run_ids = [row[0] for row in self.db.execute(
+            "SELECT run_id FROM longrun ORDER BY rowid")]
+        for run_id in run_ids:
+            interval_s, max_drift, stop_on_failure, state, next_at = self._row(run_id)
+            status = self.status(run_id)
+            measures = [row[0] for row in self.db.execute(
+                "SELECT DISTINCT measure FROM longrun_samples WHERE run_id = ? ORDER BY measure",
+                (run_id,))]
+            alerts = self.db.execute(
+                "SELECT COUNT(*) FROM audit_log WHERE run_id = ? AND action = 'drift_alert'",
+                (run_id,)).fetchone()[0]
+            runs.append({
+                "run_id": run_id, "interval_s": interval_s, "max_drift": max_drift,
+                "stop_on_failure": bool(stop_on_failure), "state": state,
+                "stop_reason": status["stop_reason"], "next_at": next_at,
+                "samples": status["samples"], "alerts": alerts,
+                "measures": {m: [list(p) for p in self.trend(run_id, m)[-max_points:]]
+                             for m in measures},
+            })
+        return runs
 
     # --- helpers -------------------------------------------------------
 

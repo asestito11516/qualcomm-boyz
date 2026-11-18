@@ -3,10 +3,17 @@ criterion: configurable sample interval, trend storage and drift alerts,
 survives node restarts, stop-on-failure."""
 
 import sqlite3
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from teststation.cluster import longrun as longrun_module, node as node_module
+from teststation.cluster.contract import envelope
 from teststation.cluster.longrun import LongRun
+from teststation.cluster.node import Node
+from teststation.safety import load_limits
+from teststation.safety.mock_hardware import MockHardware
 
 
 @pytest.fixture
@@ -140,3 +147,114 @@ def test_manual_stop(longrun):
     longrun.stop("r1", "operator stopped it")
     longrun.tick("r1", sampler((True, {"temp": 20})), now=0)
     assert longrun.status("r1")["samples"] == 0
+
+
+# --- Summary for the web page ----------------------------------------------
+
+def test_summary_describes_each_run(longrun):
+    longrun.start("r1", interval_s=10, max_drift=0.5, now=0)
+    fn = sampler((True, {"temp": 20.0}), (True, {"temp": 25.0}))
+    longrun.tick("r1", fn, now=0)
+    longrun.tick("r1", fn, now=10)
+    [run] = longrun.summary()
+    assert (run["run_id"], run["state"], run["samples"], run["alerts"]) == ("r1", "running", 2, 1)
+    assert run["interval_s"] == 10 and run["max_drift"] == 0.5
+    assert run["measures"] == {"temp": [[0, 20.0], [10, 25.0]]}
+
+
+def test_summary_keeps_only_the_newest_points(longrun):
+    longrun.start("r1", interval_s=1, now=0)
+    fn = lambda: (True, {"temp": 1})  # noqa: E731
+    for t in range(5):
+        longrun.tick("r1", fn, now=t)
+    assert len(longrun.summary(max_points=3)[0]["measures"]["temp"]) == 3
+
+
+# --- Wired into the executor node (start_longrun action) -------------------
+
+STATION = Path(__file__).parents[1] / "config/stations/station_1.json"
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    clock = SimpleNamespace(now=1000)
+    # Both modules read the time, so both get the fake clock.
+    for module in (node_module, longrun_module):
+        monkeypatch.setattr(module, "time", SimpleNamespace(time=lambda: clock.now))
+    return clock
+
+
+def open_executor(tmp_path, hardware=None):
+    return Node("executor", str(tmp_path / "executor.sqlite3"), {},
+                limits=load_limits(STATION), hardware=hardware)
+
+
+def start_message(run_id="soak", **arguments):
+    arguments = {"interval_s": 60, "max_drift": 1, "stop_on_failure": 1, **arguments}
+    return envelope(run_id, "executor", {"action": "start_longrun", "arguments": arguments})
+
+
+def test_node_samples_on_the_interval_and_resumes_after_restart(tmp_path, clock):
+    node = open_executor(tmp_path)
+    node.receive(start_message())
+    node.tick()                       # runs the action; first sample is due now
+    clock.now = 1030
+    node.tick()                       # too early
+    node.db.close()                   # the node restarts
+    node = open_executor(tmp_path)
+    clock.now = 1060
+    node.tick()                       # due again, from the saved schedule
+    [run] = node.longruns()
+    assert run["state"] == "running" and run["samples"] == 2
+    assert run["measures"]["board_temp_c"] == [[1000, 25.0], [1060, 25.0]]
+    node.db.close()
+
+
+def test_node_raises_drift_alert_and_stops_when_station_overheats(tmp_path, clock):
+    hardware = MockHardware(temperature_c=25.0)
+    node = open_executor(tmp_path, hardware)
+    node.receive(start_message())
+    node.tick()
+    hardware.set_temperature_c(27.0)  # 2 C drift, limit is 1
+    clock.now = 1060
+    node.tick()
+    assert [e["action"] for e in node.audit("soak")][-1] == "drift_alert"
+    hardware.set_temperature_c(75.0)  # above station-1's 60 C ceiling
+    clock.now = 1120
+    node.tick()
+    [run] = node.longruns()
+    assert run["state"] == "stopped" and run["alerts"] == 2
+    node.db.close()
+
+
+def test_policy_bounds_reject_an_interval_of_zero(tmp_path, clock):
+    node = open_executor(tmp_path)
+    node.receive(start_message(interval_s=0))
+    node.tick()
+    assert node.longruns() == []
+    assert node.results()[0]["state"] == "error"
+    node.db.close()
+
+
+def test_stop_longrun_action_ends_sampling_and_keeps_trend(tmp_path, clock):
+    node = open_executor(tmp_path)
+    node.receive(start_message())
+    node.tick()
+    node.receive(envelope("soak", "executor", {"action": "stop_longrun", "arguments": {}}))
+    node.tick()
+    clock.now = 1060
+    node.tick()                       # no sample: the run is stopped
+    [run] = node.longruns()
+    assert run["state"] == "stopped" and run["stop_reason"] == "stopped by operator"
+    assert run["measures"]["board_temp_c"] == [[1000, 25.0]]
+    # The stop is audited, both as the action and as the run ending.
+    assert {"stop_longrun", "longrun_stop"} <= {e["action"] for e in node.audit("soak")}
+    node.db.close()
+
+
+def test_stop_longrun_of_unknown_run_is_an_error(tmp_path, clock):
+    node = open_executor(tmp_path)
+    node.receive(envelope("nope", "executor", {"action": "stop_longrun", "arguments": {}}))
+    node.tick()
+    assert node.results()[0]["state"] == "error"
+    node.db.close()

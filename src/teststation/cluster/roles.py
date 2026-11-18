@@ -3,6 +3,7 @@ import statistics
 
 from .classifier import TAGS, classify
 from .health import RunBlocked, explain
+from .longrun import LongRun
 from ..safety import SafeCommandExecutor, SafetyValidator, load_limits
 from ..safety.mock_hardware import MockHardware
 
@@ -103,6 +104,20 @@ def process(role, message, orchestrator, station=None):
                 return simulated_dut_io(payload)
             if action == "set_simulated_voltage":
                 return {"mode": "simulation", "voltage_v": arguments["voltage_v"]}
+            if action == "start_longrun":
+                # SCRUM-46: begin sampling the station every interval_s seconds. The node's
+                # worker takes the samples (Node.tick); this only records the schedule.
+                # The policy has already bounded all three arguments (they are all numbers).
+                LongRun(orchestrator.db, role).start(
+                    message["run_id"], arguments["interval_s"], max_drift=arguments["max_drift"],
+                    stop_on_failure=bool(arguments["stop_on_failure"]))
+                return {"mode": "simulation", "longrun": message["run_id"]}
+            if action == "stop_longrun":
+                # SCRUM-46: stop the long run whose id is this message's run_id. Stopping only
+                # ends sampling (tier 1); the stored trend stays. Stopping a run that already
+                # stopped does nothing; an unknown run id is an error.
+                LongRun(orchestrator.db, role).stop(message["run_id"], "stopped by operator")
+                return {"mode": "simulation", "longrun": message["run_id"], "stopped": True}
             if action in STATION_ACTIONS:
                 result = station.execute({**arguments, "action": action})
                 if not result.accepted:

@@ -11,6 +11,7 @@ from pathlib import Path
 
 from .contract import MAX_MESSAGE_BYTES, ROLES, envelope, next_message_id, validate
 from .health import RunBlocked
+from .longrun import LongRun
 from .roles import process, self_test
 from .orchestrator import ApprovalRequired, Orchestrator
 from .retry import MAX_RETRIES, backoff_seconds, eligible
@@ -49,6 +50,8 @@ class Node:
             self.db.execute("INSERT INTO metadata VALUES (?)", (role,))
         self.db.commit()
         self.orchestrator = Orchestrator(self.db)
+        # SCRUM-46: long-duration runs, kept in this node's database.
+        self.longrun = LongRun(self.db, role)
 
     def receive(self, message):
         validate(message)
@@ -82,6 +85,18 @@ class Node:
         # SCRUM-31: this node's audit log entries, read-only, for the web app.
         with self.lock:
             return self.orchestrator.audit.entries(run_id, approver)
+
+    def longruns(self):
+        # SCRUM-46: this node's long runs and their trends, read-only, for the web app.
+        with self.lock:
+            return self.longrun.summary()
+
+    def _sample_station(self):
+        # SCRUM-46: one long-run sample of this station: the board temperature, which passes
+        # while it is at or under the station's ceiling. Simulated until Bridge RPC replaces
+        # MockHardware. A hardware error raises, which LongRun counts as a failed sample.
+        temperature = self.station.hardware.get_temperature_c()
+        return temperature <= self.station.validator.limits.temperature_ceiling_c, {"board_temp_c": temperature}
 
     def _complete(self, message_id, payload, outgoing=None, escalation=None):
         # Completion and the next message commit together.
@@ -226,6 +241,13 @@ class Node:
             except Exception as exc:
                 with self.lock, self.db:
                     self.db.execute("UPDATE inbox SET state='error',error=? WHERE id=?", (str(exc), message_id))
+        # SCRUM-46: the station is on the executor, so only it takes long-run samples. A sample
+        # only happens when its interval is due, and the schedule is saved, so it resumes after
+        # a restart.
+        if self.role == "executor":
+            with self.lock:
+                for run_id in self.longrun.running():
+                    self.longrun.tick(run_id, self._sample_station, time.time())
         with self.lock:
             outgoing_rows = self.db.execute("SELECT id,body FROM outbox WHERE delivered=0").fetchall()
         for message_id, body in outgoing_rows:
@@ -278,6 +300,8 @@ def handler_for(node):
                 self.reply(200, node.results())
             elif url.path == "/audit":
                 self.reply(200, node.audit(query.get("run"), query.get("approver")))
+            elif url.path == "/longrun":
+                self.reply(200, node.longruns())
             else:
                 self.reply(404, {"error": "not found"})
 
