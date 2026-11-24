@@ -1,6 +1,6 @@
-// One view per run (story 7.2): the timeline of state transitions, each
-// measurement against its limits, the raw log next to the triage, and
-// every triage citation as a link into the log or the chart. All the data
+// One view per run (story 7.2), read top-down: the triage conclusion, the
+// measurements against their limits, then the timeline and raw log as
+// background. Every triage citation links into the log or the measurements. All the data
 // comes from /api/runs/<file>/detail (src/teststation/rundetail.py).
 import { useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
@@ -100,23 +100,40 @@ export default function RunDetail() {
       {detail.loading && !d && <Spinner />}
       {d && (
         <>
-          <div className="two-col">
+          <Card title="Triage" icon="tag" subtitle="Rule-based: every finding cites the evidence it rests on.">
+            <Callout tone={d.triage.result === "passed" ? "good" : "bad"}>{d.triage.summary}</Callout>
+            {d.triage.findings.map((f) => (
+              <div key={f.step} className="problem-card">
+                <p>{f.text}</p>
+                <p className="small">
+                  Evidence:{" "}
+                  {f.citations.map((c) => {
+                    const id = c.kind === "log" ? `log-${c.line}` : `step-${c.id}`;
+                    return (
+                      <a key={id} href={`#${id}`} className="citation"
+                        onClick={(e) => { e.preventDefault(); jump(id); }}>
+                        {c.kind === "log" ? `log line ${c.line}` : `step ${c.id}`}
+                      </a>
+                    );
+                  })}
+                </p>
+              </div>
+            ))}
+          </Card>
+          <Card title="Measurements vs limits" icon="activity" subtitle="The shaded band is what the step allows.">
+            {d.chart.length === 0 ? <p className="muted">This preset takes no measurements.</p> : (
+              <ul className="measurements">
+                {d.chart.map((m) => (
+                  <Measurement key={m.step} m={m} highlighted={cited === `step-${m.step}`}
+                    refCallback={(el) => { targets.current[`step-${m.step}`] = el; }} />
+                ))}
+              </ul>
+            )}
+          </Card>
+          <div className="two-col even">
             <Card title="Timeline" icon="clock" subtitle="The states the run went through.">
               <Timeline events={d.timeline} />
             </Card>
-            <Card title="Measurements vs limits" icon="activity" subtitle="The shaded band is what the step allows.">
-              {d.chart.length === 0 ? <p className="muted">This preset takes no measurements.</p> : (
-                <ul className="measurements">
-                  {d.chart.map((m) => (
-                    <Measurement key={m.step} m={m} highlighted={cited === `step-${m.step}`}
-                      refCallback={(el) => { targets.current[`step-${m.step}`] = el; }} />
-                  ))}
-                </ul>
-              )}
-            </Card>
-          </div>
-
-          <div className="two-col even">
             <Card title="Raw log" icon="file" subtitle="Exactly as the station recorded it.">
               {d.logs.length === 0 ? <p className="muted">No log lines were recorded with this run.</p> : (
                 <ol className="log">
@@ -129,26 +146,6 @@ export default function RunDetail() {
                   ))}
                 </ol>
               )}
-            </Card>
-            <Card title="Triage" icon="tag" subtitle="Rule-based: every finding cites the evidence it rests on.">
-              <Callout tone={d.triage.result === "passed" ? "good" : "bad"}>{d.triage.summary}</Callout>
-              {d.triage.findings.map((f) => (
-                <div key={f.step} className="problem-card">
-                  <p>{f.text}</p>
-                  <p className="small">
-                    Evidence:{" "}
-                    {f.citations.map((c) => {
-                      const id = c.kind === "log" ? `log-${c.line}` : `step-${c.id}`;
-                      return (
-                        <a key={id} href={`#${id}`} className="citation"
-                          onClick={(e) => { e.preventDefault(); jump(id); }}>
-                          {c.kind === "log" ? `log line ${c.line}` : `step ${c.id}`}
-                        </a>
-                      );
-                    })}
-                  </p>
-                </div>
-              ))}
             </Card>
           </div>
         </>
