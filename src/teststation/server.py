@@ -51,7 +51,7 @@ from flask import Flask, Response, abort, jsonify, request, send_from_directory
 
 from .audit import to_csv
 from .cluster.contract import ROLES, envelope
-from .cluster.protocol import cluster_endpoints, station_request
+from .cluster.protocol import MeshRoleEndpoints, cluster_endpoints, station_request
 from .cluster.health import STATION_TAG, check_station, explain, problems
 from .cluster.roles import SIMULATED_SAMPLES, SIMULATED_STATION_FAULTS
 from .dashboard import DEFAULT_VERDICTS, build_dashboard
@@ -231,7 +231,8 @@ def _stations_payload(stations_dir):
 #####################################################
 def _node_request(endpoints, path, message=None):
     try:
-        return station_request(endpoints, path, message, timeout=_NODE_TIMEOUT_S)
+        return station_request(endpoints, path, message,
+                               timeout=5 if isinstance(endpoints, MeshRoleEndpoints) else _NODE_TIMEOUT_S)
     except urllib.error.HTTPError as e:
         # The node answered but refused, e.g. a malformed message (400).
         try:
@@ -281,11 +282,16 @@ def _audit_entries(peers, run_id=None, approver=None):
 # Out: the Flask app, ready for app.run() or app.test_client()
 #
 #####################################################
-def create_app(presets_dir="presets", runs_dir="runs", config_dir="config"):
+def create_app(presets_dir="presets", runs_dir="runs", config_dir="config", mesh_members=None,
+               mesh_controller=None, mesh_labels=None):
     presets_dir, runs_dir, config_dir = Path(presets_dir), Path(runs_dir), Path(config_dir)
     app = Flask(__name__, static_folder=None)
     from .communication_web import communication
     app.config["COMMUNICATION_CLUSTER_CONFIG"] = config_dir / "cluster.json"
+    app.config["MESH_MEMBERS"] = mesh_members
+    if mesh_members:
+        from .cluster.console import ClusterConsole
+        app.extensions["cluster_console"] = ClusterConsole(mesh_members, mesh_controller, mesh_labels)
     app.register_blueprint(communication)
     suite_path = config_dir.parent / "data" / "classifier-suite.json"
     suite_lock = threading.Lock()
@@ -310,12 +316,32 @@ def create_app(presets_dir="presets", runs_dir="runs", config_dir="config"):
                 temporary.unlink(missing_ok=True)
 
     def peers():
+        if mesh_members:
+            return cluster_endpoints({"mesh": mesh_members})
         # Re-read so an edited cluster.json is picked up without a restart.
         path = config_dir / "cluster.json"
         if not path.is_file():
             return {}
         config = json.loads(path.read_text())
         return cluster_endpoints(config)
+
+    @app.route("/_mesh/<path:path>", methods=["GET", "POST"])
+    def mesh_gateway(path):
+        if not mesh_members or not (path in ("health", "stations", "messages", "batches", "cluster")
+                                    or path.startswith("runs/")):
+            abort(404)
+        from .cluster.mesh import mesh_request
+        try:
+            if path == "health":
+                mesh_request(mesh_members, "/cluster", timeout=4)
+                return jsonify(status="ready", version=1)
+            return jsonify(mesh_request(mesh_members, "/" + path,
+                           request.get_json() if request.method == "POST" else None, timeout=5))
+        except urllib.error.HTTPError as exc:
+            with exc:
+                return Response(exc.read(4096), status=exc.code, mimetype="application/json")
+        except (OSError, ValueError) as exc:
+            return jsonify(error=str(exc)), 503
 
     def station_fault(value):
         # Simulation only: a station fault for the nodes' self-tests.

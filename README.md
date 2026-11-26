@@ -6,6 +6,50 @@ command line, one set of dependencies and one test suite.
 
 ## Setup
 
+On your **laptop**, from the repository folder, run:
+
+```powershell
+python start.py
+```
+
+The first run asks for the boards' SSH addresses once, for example
+`arduino@board1.local arduino@board2.local arduino@board3.local arduino@board4.local`.
+SSH passwords, and sudo permission if needed for initial system setup, are
+requested in that same laptop terminal. Passwords are not saved. There is
+no command to run manually on each board and no shared JSON file to edit.
+
+The launcher transfers the backend, prepares each board's Python environment,
+generates the peer addresses/IDs, installs services that start at boot and
+restart failed peers, checks board-to-board connectivity, and opens the
+connected web app. Subsequent runs reuse the saved inventory and existing data.
+**Ctrl+C closes the laptop web app; board services continue independently.**
+
+The laptop needs Python 3.10+, Node.js 20+/npm and the OpenSSH client. Boards
+need Debian/systemd, Python 3.10+ and working SSH access. Initial dependency
+installation needs internet access. One-time access to a board is required;
+sharing a Wi-Fi network alone cannot supply its login credentials.
+
+```powershell
+python start.py --demo        # record failover on the actual boards
+python start.py --status      # see board service status from the laptop
+python start.py --stop        # stop this deployment's board services
+python start.py --check       # verify both workflows, then close the laptop web app
+```
+
+You can supply addresses directly on the first run instead of answering the prompt:
+
+```bash
+python start.py --boards arduino@board1.local arduino@board2.local arduino@board3.local arduino@board4.local
+```
+
+For development without boards, use `python start.py --local`, or
+`python start.py --local --demo` for the local recording demo. See
+[distributed networking](docs/distributed-networking.md) for details.
+
+### Development setup
+
+For developers who want to manage the environment and web build manually:
+
 ```bash
 python -m venv .venv
 .venv/Scripts/python -m pip install -e ".[dev]"   # Linux/macOS: .venv/bin/python
@@ -53,8 +97,17 @@ from the repository root.
 
 ## Commands
 
+`python start.py` manages the physical boards from your laptop. Both workflows
+use the replicated runtime. The lower-level commands remain for debugging;
+normal board operation does not require opening a shell on every board.
+
 | Command | What it does | Docs |
 | --- | --- | --- |
+| `python start.py` | Configure/start physical boards over SSH and open the connected web app from one laptop terminal. | [Setup](#setup) |
+| `python start.py --local` | Start simulated local peers and the web app. | [Setup](#setup) |
+| `teststation start` | Start the same local stack using an already prepared Python environment and web build. | [Setup](#setup) |
+| `teststation peer --node-id ID` | Replicated peer: elected coordinator, movable roles, both workflows. | [distributed-networking.md](docs/distributed-networking.md) |
+| `teststation distributed-demo` | Recordable coordinator crash, worker crash, role change and rejoin demo. | [distributed-networking.md](docs/distributed-networking.md) |
 | `teststation validate [FILES]` | Check preset files. | [presets-and-runs.md](docs/presets-and-runs.md) |
 | `teststation evaluate [FILES]` | Judge run files and store the verdict in them. | [presets-and-runs.md](docs/presets-and-runs.md#runs-and-verdicts) |
 | `teststation report RUN_FILE [-o FILE]` | Write a run's failure report as Markdown. | [presets-and-runs.md](docs/presets-and-runs.md#failure-reports) |
@@ -83,7 +136,7 @@ teststation serve            # then open http://127.0.0.1:8000
 | Overview | Counts of presets, runs, online nodes and stations, and a list of what needs attention (invalid files, failed runs, stale or unstored verdicts). |
 | Presets | Browse presets, their steps, limits, runs and validity checks. Edit, duplicate or create a preset in a YAML editor that re-checks as you type and only saves a valid preset. |
 | Runs | Filter runs by result or by tag (station/setup or DUT), see each step's verdict, the out-of-range readings and the station health check taken before the run, and store verdicts (one run or all). |
-| Cluster | See which nodes are up and the station's health, send a run to the executor (any client action, with its policy tier and bounds shown, and optionally a simulated DUT or station fault; an unhealthy station blocks the run with the reason), and follow what each node processed, including the triage category, confidence and station/setup or DUT tag. |
+| Cluster | Station communication shows live peers, the elected coordinator, role assignments, majority availability and recovery events. Move roles with the assignment selectors or run a managed failover test that restores the peer automatically. The Agent pipeline tab retains the action form, station health, per-role results, classifier and audit log. |
 | Stations | Each station's safety limits. |
 
 On **Cluster**, the **Classifier accuracy** panel runs a labeled demo suite,
@@ -122,6 +175,10 @@ The API is in `src/teststation/server.py` (every address is listed at the
 top of the file) and tested in `tests/test_server.py`.
 
 ## Parallel station networking
+
+The commands below describe the original fixed-coordinator mode. For replicated
+admission, coordinator failover and worker reassignment, use the peer runtime
+in [distributed networking](docs/distributed-networking.md).
 
 The coordinator discovers the stations listed in `config/network.json` by
 station ID and dispatches a batch to them concurrently. Stations can also

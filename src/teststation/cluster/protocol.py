@@ -81,7 +81,18 @@ def station_endpoints(stations):
     return endpoints
 
 
+class MeshRoleEndpoints(tuple):
+    """Role view over a complete peer list; addresses survive role movement."""
+    def __new__(cls, members, role):
+        normalized = station_endpoints(members)
+        value = super().__new__(cls, [url + "/role/" + role for urls in normalized.values() for url in urls])
+        value.members, value.role = members, role
+        return value
+
+
 def cluster_endpoints(config):
+    if "mesh" in config:
+        return {role: MeshRoleEndpoints(config["mesh"], role) for role in ROLES}
     addresses = {}
     for role in ROLES:
         if role not in config:
@@ -100,6 +111,12 @@ def cluster_endpoints(config):
 
 def station_request(endpoints, path, message=None, timeout=2):
     """Try alternate interfaces on transport failure within a shared time budget."""
+    if isinstance(endpoints, MeshRoleEndpoints):
+        from .mesh import mesh_request
+        # A role view performs a quorum read and may proxy through another peer;
+        # the legacy one-hop health timeout is too short during active batches.
+        answer = mesh_request(endpoints.members, "/role/" + endpoints.role + path, message, max(3, timeout))
+        return endpoints[0], answer
     if isinstance(endpoints, str):
         endpoints = (endpoints,)
     deadline = time.monotonic() + timeout

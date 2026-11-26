@@ -213,9 +213,13 @@ class Node:
         outgoing = envelope(run_id, "reasoner_reporter", payload, self.role, self._report_id(root_id))
         self._complete(message_id, payload, outgoing, escalation=f"after {attempts} attempts: {stop_reason}")
 
-    def tick(self):
+    def tick(self, message_id=None):
         with self.lock:
-            pending = self.db.execute("SELECT id,body FROM inbox WHERE state='pending'").fetchall()
+            # Distributed workers authorize one committed job at a time. They must
+            # not incidentally replay other pending hardware commands after restart.
+            sql = "SELECT id,body FROM inbox WHERE state='pending'"
+            pending = self.db.execute(sql + (" AND id=?" if message_id is not None else ""),
+                                      (message_id,) if message_id is not None else ()).fetchall()
         for message_id, body in pending:
             message = json.loads(body)
             try:

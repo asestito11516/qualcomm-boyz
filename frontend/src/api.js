@@ -50,6 +50,9 @@ export const api = {
 
   communicationPipeline: (runId) =>
     call("GET", `/api/communication/pipeline/${encodeURIComponent(runId)}`),
+  distributed: () => call("GET", "/api/communication/distributed"),
+  assignRole: (role, nodeId) => call("POST", "/api/communication/distributed/roles", { role, node_id: nodeId }),
+  testFailover: (nodeId) => call("POST", "/api/communication/distributed/failover", { node_id: nodeId }),
   communicationStations: (coordinator) =>
     call("GET", `/api/communication/stations?coordinator=${encodeURIComponent(coordinator)}`),
   communicationBatch: (coordinator, scenario) =>

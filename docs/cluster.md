@@ -1,5 +1,11 @@
 # UNO Q node roles and inter-node contract (SCRUM-16/17, SCRUM-21)
 
+For the distributed runtime with elected coordination, replicated work and
+movable roles, see [distributed networking](distributed-networking.md).
+`teststation peer` replaces the fixed-role deployment described below while
+reusing its processing, policy and safety code. The legacy commands remain
+available for compatibility and their existing tests.
+
 Code: `src/teststation/cluster/`. Python 3.10+; the node itself uses only the
 standard library plus `teststation.safety`. Run on each UNO Q's Linux side.
 This implementation establishes the message pipeline using simulated I/O.

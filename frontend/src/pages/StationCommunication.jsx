@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 
 import { api } from "../api.js";
-import { Badge, Callout, Card, ErrorBox, Icon, PageHeader } from "../components.jsx";
+import { Badge, Callout, Card, ErrorBox, Icon } from "../components.jsx";
 
 import PipelineCommunication from "./PipelineCommunication.jsx";
+import DistributedCluster from "./DistributedCluster.jsx";
 
 const DEFAULT_COORDINATOR = "http://station-1.local:9200";
 const labels = { pending: "Waiting for ACK", acknowledged: "Acknowledged", passed: "Passed", failed: "Failed", unreachable: "Unreachable" };
@@ -51,6 +52,23 @@ export default function StationCommunication() {
   const [error, setError] = useState(null);
   const [rejection, setRejection] = useState(null);
   const [checking, setChecking] = useState(false);
+  const [managedConnection, setManagedConnection] = useState(false);
+  const [evidenceRunId, setEvidenceRunId] = useState(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch("/api/communication/connection", { signal: controller.signal })
+      .then((response) => response.ok ? response.json() : null)
+      .then((settings) => {
+        if (settings?.managed && !controller.signal.aborted) {
+          setManagedConnection(true);
+          setAddress(settings.coordinator);
+          setCoordinator(settings.coordinator);
+        }
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, []);
 
   useEffect(() => {
     if (!coordinator) return undefined;
@@ -149,13 +167,13 @@ export default function StationCommunication() {
 
   return (
     <div className="communication">
-      <PageHeader title="Station Communication" />
-      <PipelineCommunication />
+      <DistributedCluster onDemoRun={setEvidenceRunId} />
+      <PipelineCommunication distributed={managedConnection} externalRunId={evidenceRunId} />
       <Card icon="cluster" title="Live station communication" actions={<Badge status={connected ? "online" : "offline"}>{connected ? "Connected" : connecting ? "Connecting" : "Not connected"}</Badge>}>
         <p className="muted communication-intro">Send one batch, then inspect the messages each station actually returns.</p>
         <form className="communication-connect" onSubmit={connect}>
-          <label htmlFor="coordinator-address">Coordinator address
-            <input id="coordinator-address" type="url" required value={address} disabled={running || checking}
+          <label htmlFor="coordinator-address">{managedConnection ? "Managed cluster address" : "Coordinator address"}
+            <input id="coordinator-address" type="url" required value={address} disabled={managedConnection || running || checking}
               onChange={(event) => setAddress(event.target.value)} placeholder={DEFAULT_COORDINATOR} />
           </label>
           <button className="button" type="submit" disabled={connecting || running || checking}><Icon name="refresh" size={16} />{connecting ? "Discovering…" : "Discover stations"}</button>

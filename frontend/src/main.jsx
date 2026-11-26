@@ -1,6 +1,6 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { BrowserRouter, Link, NavLink, Route, Routes } from "react-router-dom";
+import { BrowserRouter, Link, Navigate, NavLink, Route, Routes } from "react-router-dom";
 
 import { api } from "./api.js";
 import { Empty, Icon } from "./components.jsx";
@@ -10,7 +10,6 @@ import Presets from "./pages/Presets.jsx";
 import PresetEditor from "./pages/PresetEditor.jsx";
 import Runs from "./pages/Runs.jsx";
 import Stations from "./pages/Stations.jsx";
-import StationCommunication from "./pages/StationCommunication.jsx";
 import Cluster from "./pages/Cluster.jsx";
 import { useApi } from "./useApi.js";
 import "./styles.css";
@@ -19,8 +18,7 @@ import "./styles.css";
 const NAV = [
   ["Monitor", [["/dashboard", "Dashboard", "gauge"], ["/", "Overview", "home"]]],
   ["Tests", [["/presets", "Presets", "file"], ["/runs", "Runs", "activity"]]],
-  ["Hardware", [["/cluster", "Cluster", "cluster"], ["/stations", "Stations", "server"],
-    ["/station-communication", "Station Communication", "send"]]],
+  ["Hardware", [["/cluster", "Cluster", "cluster"], ["/stations", "Stations", "server"]]],
 ];
 
 // Whether the cluster is up, on every page.
@@ -100,7 +98,7 @@ createRoot(document.getElementById("root")).render(
           <Route path="/runs/:file" element={<Runs />} />
           <Route path="/cluster" element={<Cluster />} />
           <Route path="/stations" element={<Stations />} />
-          <Route path="/station-communication" element={<StationCommunication />} />
+          <Route path="/station-communication" element={<Navigate to="/cluster" replace />} />
           <Route path="*" element={<NotFound />} />
         </Routes>
       </Layout>
