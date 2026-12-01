@@ -727,3 +727,21 @@ tr.subrow td { background: var(--surface-2); max-width: 0; }
   .communication-events li { grid-template-columns: 10px 1fr; }
   .communication-events time { grid-column: 2; }
 }
+
+/* Run detail */
+
+.measurements, .log { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.6rem; }
+.measurement { border: 1px solid var(--border); border-radius: 10px; padding: 0.6rem 0.8rem; }
+.measurement-head { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+.measurement-head .push { margin-left: auto; }
+.chart-track { width: 100%; height: 36px; display: block; }
+.chart-rail { fill: var(--border); }
+.chart-allowed { fill: var(--good-bg); stroke: var(--good); stroke-width: 1; }
+.chart-dot.good { fill: var(--good); }
+.chart-dot.bad { fill: var(--bad); }
+.log { gap: 0; font-family: var(--mono); font-size: 0.82rem; max-height: 22rem; overflow: auto; }
+.log li { display: flex; gap: 0.7rem; padding: 0.15rem 0.4rem; border-radius: 4px; }
+.log-no { color: var(--muted); min-width: 1.5rem; text-align: right; user-select: none; }
+.log code { white-space: pre-wrap; overflow-wrap: anywhere; }
+.cited { background: var(--warn-bg); outline: 1px solid var(--warn); }
+.citation { margin-right: 0.6rem; font-weight: 600; }
