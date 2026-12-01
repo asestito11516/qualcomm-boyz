@@ -248,6 +248,13 @@ p:last-child { margin-bottom: 0; }
 .field-hint { margin: -0.55rem 0 0; font-size: 0.83rem; color: var(--muted); display: flex; gap: 0.45rem; align-items: center; flex-wrap: wrap; }
 /* Audit log filters (Cluster page): side by side, stacked on a phone. */
 .audit-filters { grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); margin-bottom: 1rem; }
+/* Long-duration runs (Cluster page): one block per run, one chart per measurement. */
+.longrun + .longrun { margin-top: 1.5rem; padding-top: 1.5rem; border-top: 1px solid var(--border); }
+.trend-chart { width: 100%; min-width: 10rem; max-width: 20rem; height: auto; }
+.trend-band { fill: var(--good-bg); }
+.trend-baseline { stroke: var(--muted); stroke-dasharray: 3 3; stroke-width: 1; }
+.trend-line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; }
+.trend-alert { fill: var(--bad); }
 input, select, textarea {
   font: inherit;
   color: var(--text);

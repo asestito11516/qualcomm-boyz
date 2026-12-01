@@ -15,6 +15,7 @@ import {
 import { formatTime } from "../format.js";
 import { useApi } from "../useApi.js";
 import ClassifierSuite from "./ClassifierSuite.jsx";
+import LongRuns from "./LongRuns.jsx";
 import StationCommunication from "./StationCommunication.jsx";
 
 // Actions other roles run on their own; a client cannot ask for them.
@@ -473,6 +474,7 @@ function Pipeline() {
             )}
           </Card>
           <StationHealth />
+          <LongRuns />
           <div className="two-col">
             <Card icon="send" title="Send a run">
               <SubmitForm policy={policy.data?.policy} faults={policy.data?.simulated_faults}
