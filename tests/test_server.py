@@ -182,6 +182,13 @@ def test_report_downloads_as_markdown(client):
     assert client.get("/api/runs/nope.yaml/report").status_code == 404
 
 
+def test_detail_address(client):
+    body = client.get("/api/runs/i2c_sensor_read_002.yaml/detail").get_json()
+    assert body["file"] == "i2c_sensor_read_002.yaml"
+    assert {"timeline", "chart", "logs", "triage"} <= body.keys()
+    assert client.get("/api/runs/nope.yaml/detail").status_code == 404
+
+
 def test_evaluate_all(client):
     results = client.post("/api/runs/evaluate").get_json()
     assert len(results) == 5
