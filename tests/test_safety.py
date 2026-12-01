@@ -36,7 +36,8 @@ def executor(limits, hardware):
     return SafeCommandExecutor(validator, hardware)
 
 
-def test_load_limits_file(tmp_path):
+@pytest.mark.parametrize("threshold", [None, 3, 1, True])
+def test_load_limits_file(tmp_path, threshold):
     config = {
         "station_id": "station-1",
         "max_voltage_v": 3.3,
@@ -45,9 +46,16 @@ def test_load_limits_file(tmp_path):
         "temperature_ceiling_c": 60.0,
         "max_retries": 2,
     }
+    if threshold is not None:
+        config["persistent_failure_threshold"] = threshold
 
     path = tmp_path / "station.json"
     path.write_text(json.dumps(config), encoding="utf-8")
+
+    if threshold in (1, True):
+        with pytest.raises(LimitsConfigError, match="persistent_failure_threshold"):
+            load_limits(path)
+        return
 
     limits = load_limits(path)
 
@@ -57,6 +65,7 @@ def test_load_limits_file(tmp_path):
     assert limits.allowed_pins == (2, 3, 4)
     assert limits.temperature_ceiling_c == 60.0
     assert limits.max_retries == 2
+    assert limits.persistent_failure_threshold == (threshold or 2)
 
 
 def test_no_file_uses_conservative_defaults():

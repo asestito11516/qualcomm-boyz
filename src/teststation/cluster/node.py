@@ -180,7 +180,8 @@ class Node:
                 try:
                     payload = process(self.role, original | {"message_id": message_id},
                                       self.orchestrator, self.station)
-                    payload["retry"] = {"root_message_id": root_id, "executor_message_id": message_id,
+                    payload["retry_history"] = feedback.get("retry_history", [])
+                    payload["retry"] = {**retry, "executor_message_id": message_id,
                                         "attempt": retry_number + 1}
                     outgoing = self._outgoing(message, payload)
                 except Exception as exc:
@@ -192,6 +193,11 @@ class Node:
 
         attempts = retry_number + int(started)
         payload = {**feedback, "retry": {**retry, "attempt": attempts, "escalated": True, "reason": stop_reason}}
+        if started:
+            payload["retry_history"] = [
+                *feedback.get("retry_history", []),
+                {"attempt": attempts, "result": "error", "reason": stop_reason},
+            ]
         outgoing = envelope(run_id, "reasoner_reporter", payload, self.role, self._report_id(root_id))
         self._complete(message_id, payload, outgoing, escalation=f"after {attempts} attempts: {stop_reason}")
 
@@ -210,9 +216,15 @@ class Node:
                 payload = process(self.role, message, self.orchestrator, self.station)
                 if self.role == "executor":
                     payload.pop("retry", None)
+                    payload.pop("retry_history", None)
                     if self.forward and payload.get("action", "simulate_dut") == "simulate_dut":
-                        payload["retry"] = {"root_message_id": message_id, "executor_message_id": message_id,
-                                            "attempt": 1}
+                        limits = self.station.validator.limits
+                        payload["retry"] = {
+                            "root_message_id": message_id,
+                            "executor_message_id": message_id,
+                            "attempt": 1,
+                            "persistent_failure_threshold": limits.persistent_failure_threshold,
+                        }
                 self._complete(message_id, payload, self._outgoing(message, payload))
             except RunBlocked as exc:
                 # Keeps the payload, so the record still holds the health result.
