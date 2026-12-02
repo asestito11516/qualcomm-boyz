@@ -26,11 +26,11 @@ import statistics
 import sys
 import urllib.error
 import urllib.parse
-import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
 from .contract import ROLES
+from .protocol import cluster_endpoints, station_request
 
 # The two places a failure can be put: on the station (its nodes, sensors,
 # wiring or setup), or on the device under test.
@@ -47,10 +47,9 @@ class RunBlocked(Exception):
     """A run refused because the station failed its health check."""
 
 
-def _get(url, timeout):
+def _get(endpoints, path, timeout):
     try:
-        with urllib.request.urlopen(url, timeout=timeout) as response:
-            return json.load(response)
+        return station_request(endpoints, path, timeout=timeout)
     except urllib.error.HTTPError as exc:
         raise ValueError(f"answered {exc.code}") from None
 
@@ -108,7 +107,7 @@ def _station_checks(selftest):
 
 def check_station(peers, simulated_fault="none", timeout=1.0):
     """
-    Runs the pre-run check against the nodes in peers (role -> base URL).
+    Runs the pre-run check against the nodes in peers (role -> one or more base URLs).
     simulated_fault is passed to the nodes' self-tests (simulation only).
     Returns {"healthy", "checked_at", "checks"}; each check has check,
     target, status and detail.
@@ -120,20 +119,23 @@ def check_station(peers, simulated_fault="none", timeout=1.0):
 
     up = {}
     for role in ROLES:
-        url = peers.get(role)
-        if url is None:
+        endpoints = peers.get(role)
+        if endpoints is None:
             add("node_up", role, "failed", f"no {role} in cluster.json")
             continue
         try:
-            answer = _get(url + "/health", timeout)
+            url, answer = _get(endpoints, "/health", timeout)
         except (OSError, ValueError) as exc:
-            add("node_up", role, "failed", f"not reachable at {url}: {getattr(exc, 'reason', exc)}")
+            add("node_up", role, "failed", f"not reachable at {endpoints}: {getattr(exc, 'reason', exc)}")
+            continue
+        if not isinstance(answer, dict):
+            add("node_up", role, "failed", f"{url} returned invalid health data")
             continue
         if answer.get("role") != role or answer.get("status") != "ready":
             add("node_up", role, "failed", f"{url} answered as {answer.get('role')} ({answer.get('status')})")
             continue
         add("node_up", role, "passed", f"ready at {url}")
-        up[role] = url
+        up[role] = endpoints
 
     query = "?" + urllib.parse.urlencode({"simulated_fault": simulated_fault}) if simulated_fault != "none" else ""
 
@@ -141,7 +143,10 @@ def check_station(peers, simulated_fault="none", timeout=1.0):
         if role not in up:
             return None, f"not checked: the {role} is not up"
         try:
-            return _get(up[role] + "/selftest" + query, timeout), None
+            _, answer = _get(up[role], "/selftest" + query, timeout)
+            if not isinstance(answer, dict):
+                raise ValueError("invalid self-test response")
+            return answer, None
         except (OSError, ValueError) as exc:
             return None, f"the {role} self-test did not answer: {getattr(exc, 'reason', exc)}"
 
@@ -189,7 +194,7 @@ def main(argv=None):
     parser.add_argument("--simulated-fault", default="none", help="station fault for the self-tests to simulate")
     args = parser.parse_args(argv)
     config = json.loads(Path(args.config).read_text())
-    peers = {role: f"http://{s['host']}:{s['port']}" for role, s in config.items() if role in ROLES}
+    peers = cluster_endpoints(config)
     health = check_station(peers, args.simulated_fault)
     for c in health["checks"]:
         print(f"{c['status'].upper():<12}{c['check']} ({c['target']}): {c['detail']}")

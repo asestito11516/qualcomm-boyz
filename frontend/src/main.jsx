@@ -1,6 +1,6 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { BrowserRouter, Link, NavLink, Route, Routes } from "react-router-dom";
+import { BrowserRouter, Link, Navigate, NavLink, Route, Routes } from "react-router-dom";
 
 import { api } from "./api.js";
 import { Empty, Icon } from "./components.jsx";
@@ -100,6 +100,7 @@ createRoot(document.getElementById("root")).render(
           <Route path="/runs/:file/detail" element={<RunDetail />} />
           <Route path="/cluster" element={<Cluster />} />
           <Route path="/stations" element={<Stations />} />
+          <Route path="/station-communication" element={<Navigate to="/cluster" replace />} />
           <Route path="*" element={<NotFound />} />
         </Routes>
       </Layout>

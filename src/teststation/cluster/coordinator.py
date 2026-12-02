@@ -6,9 +6,12 @@ import json
 import threading
 import time
 from pathlib import Path
-from urllib.parse import quote, urlsplit
+from urllib.parse import urlsplit
 
-from .protocol import Audit, Handler, Server, batch, check, identifier, positive, request
+from .protocol import (
+    Audit, Handler, Server, batch, check, check_pending, check_result, positive,
+    result_path, station_endpoints, station_request,
+)
 
 TERMINAL = {"passed", "failed", "unreachable"}
 
@@ -17,12 +20,7 @@ class Coordinator:
     def __init__(self, stations, log, station_timeout=3, run_timeout=30, request_timeout=1):
         if not isinstance(stations, dict) or not stations:
             raise ValueError("configure at least one station")
-        for sid, endpoint in stations.items():
-            identifier(sid)
-            url = urlsplit(endpoint)
-            if url.scheme != "http" or not url.hostname or url.query or url.fragment or url.path not in ("", "/"):
-                raise ValueError("station endpoints must be http://host:port")
-        self.stations = {sid: url.rstrip('/') for sid, url in stations.items()}
+        self.stations = station_endpoints(stations)
         self.audit = Audit(log)
         self.station_timeout = positive(station_timeout)
         self.run_timeout = positive(run_timeout)
@@ -34,16 +32,16 @@ class Coordinator:
 
     def discover(self):
         def probe(item):
-            sid, url = item
+            sid, urls = item
             try:
-                health = request(url + "/health", timeout=self.request_timeout)
+                url, health = station_request(urls, "/health", timeout=self.request_timeout)
                 if (not isinstance(health, dict) or health.get("station_id") != sid
                         or type(health.get("version")) is not int or health.get("version") != 1 or health.get("status") != "ready"):
                     raise ValueError("station identity or version mismatch")
                 return {"station_id": sid, "url": url, "status": "ready"}
             except (OSError, ValueError, TypeError) as exc:
                 self.audit.write("discovery_failed", station_id=sid, reason=str(exc))
-                return {"station_id": sid, "url": url, "status": "unreachable"}
+                return {"station_id": sid, "url": urls[0], "status": "unreachable"}
         with ThreadPoolExecutor(max_workers=len(self.stations)) as pool:
             return sorted(pool.map(probe, self.stations.items()), key=lambda row: row["station_id"])
 
@@ -84,22 +82,9 @@ class Coordinator:
         if (expected_station is not None and sid != expected_station
                 or expected_run is not None and run_id != expected_run):
             raise ValueError("reply has wrong station_id or run_id")
-        fields = {"kind", "station_id", "batch_message_id"}
         if kind == "result":
-            fields |= {"status", "results"}
-            results = p.get("results")
-            if p.get("status") not in ("passed", "failed") or not isinstance(results, list) or not results:
-                raise ValueError("invalid result status or results")
-            for row in results:
-                if (not isinstance(row, dict) or row.get("state") not in ("done", "error")
-                        or not isinstance(row.get("message_id"), str)
-                        or (row["state"] == "done" and not isinstance(row.get("payload"), dict))
-                        or (row["state"] == "error" and not isinstance(row.get("error"), str))):
-                    raise ValueError("invalid command result")
-            status = "failed" if any(r["state"] == "error" for r in results) else "passed"
-            if status != p["status"]:
-                raise ValueError("result status disagrees with command results")
-        if set(p) != fields:
+            check_result(p)
+        elif set(p) != {"kind", "station_id", "batch_message_id"}:
             raise ValueError("invalid event fields")
         with self.lock:
             if run_id not in self.runs or sid not in self.runs[run_id]["stations"]:
@@ -113,12 +98,8 @@ class Coordinator:
                 return {"accepted": True, "duplicate": True}
             if entry["state"] in TERMINAL or (kind == "result" and entry["state"] != "acknowledged"):
                 raise ValueError("out-of-order event")
-            if kind == "result":
-                import uuid
-                expected = [str(uuid.uuid5(uuid.NAMESPACE_URL, entry["message"]["message_id"] + ':' + str(i)))
-                            for i in range(len(entry["message"]["payload"]["commands"]))]
-                if [r["message_id"] for r in p["results"]] != expected:
-                    raise ValueError("result command IDs or ordering do not match batch")
+            if kind == "result" and len(p["results"]) != len(entry["message"]["payload"]["commands"]):
+                raise ValueError("result command count does not match batch")
             entry[kind] = copy.deepcopy(message)
             entry["state"] = "acknowledged" if kind == "ack" else p["status"]
             entry["last_seen"] = time.monotonic()
@@ -148,17 +129,17 @@ class Coordinator:
         entries = self.runs[run_id]["stations"]
         def dispatch(sid):
             try:
-                ack = request(self.stations[sid] + "/messages", entries[sid]["message"], self._request_timeout(run_id, sid))
+                _, ack = station_request(self.stations[sid], "/messages", entries[sid]["message"],
+                                         self._request_timeout(run_id, sid))
                 self.ingest(ack, sid, run_id)
             except (OSError, ValueError, TypeError, KeyError) as exc:
                 self.audit.write("dispatch_failed", run_id=run_id, station_id=sid, reason=str(exc))
         def poll(sid):
             try:
-                message = request(self.stations[sid] + "/result?run_id=" + quote(run_id, safe=""),
-                                  timeout=self._request_timeout(run_id, sid))
+                _, message = station_request(self.stations[sid], result_path(run_id),
+                                             timeout=self._request_timeout(run_id, sid))
                 if isinstance(message, dict) and message.get("pending") is True:
-                    if message != {"pending": True, "run_id": run_id, "station_id": sid}:
-                        raise ValueError("invalid pending response identity")
+                    check_pending(message, run_id, sid)
                     with self.lock:
                         entries[sid]["last_seen"] = time.monotonic()
                 else:

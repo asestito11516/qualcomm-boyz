@@ -498,7 +498,7 @@ export default function Cluster() {
   const [view, setView] = useState("communication");
   return (
     <>
-      <PageHeader title="Cluster" subtitle="Discover stations and exchange batches, or inspect the four-role agent pipeline." />
+      <PageHeader title="Cluster" subtitle="Assign roles, follow live work, and watch the cluster recover when a peer goes offline." />
       <div className="segmented wide" role="tablist" aria-label="Cluster view">
         <button type="button" role="tab" id="communication-tab" aria-controls="communication-panel"
           aria-selected={view === "communication"} className={`${view === "communication" ? "on" : ""}`}

@@ -2,13 +2,15 @@
 import argparse
 import json
 import threading
-import uuid
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from .contract import envelope
+from .contract import envelope, next_message_id
 from .node import Node
-from .protocol import Audit, Handler, Server, check, event, identifier
+from .protocol import (
+    Audit, Handler, Server, check, check_pending, check_result, event, identifier,
+    result_path, station_endpoints, station_request,
+)
 from ..safety import load_limits
 
 
@@ -23,8 +25,10 @@ def validate_commands(commands):
 
 
 class Station:
-    def __init__(self, station_id, database, log, limits=None):
+    def __init__(self, station_id, database, log, limits=None, peers=None):
         self.station_id = identifier(station_id)
+        self.peers = station_endpoints({} if peers is None else peers)
+        self.peers.pop(self.station_id, None)
         self.database = database
         self.audit = Audit(log)
         self.node = Node("executor", database, {}, limits=limits, forward=False)
@@ -64,7 +68,7 @@ class Station:
         validate_commands(commands)
         children = []
         for index, command in enumerate(commands):
-            child_id = str(uuid.uuid5(uuid.NAMESPACE_URL, message["message_id"] + ':' + str(index)))
+            child_id = next_message_id(message["message_id"], str(index))
             children.append(envelope(message["run_id"], "executor", command, message_id=child_id))
         body = json.dumps(message, sort_keys=True, allow_nan=False)
         with self.node.lock:
@@ -121,6 +125,28 @@ class Station:
             return result
 
 
+    def peer_result(self, station_id, run_id):
+        identifier(station_id)
+        if station_id not in self.peers:
+            raise ValueError("unknown peer station ID")
+        with self.node.lock:
+            admitted = self.node.db.execute("SELECT 1 FROM batches WHERE run_id=?", (run_id,)).fetchone()
+        if not admitted:
+            raise ValueError("unknown local run_id")
+
+        url, reply = station_request(self.peers[station_id], result_path(run_id))
+        if isinstance(reply, dict) and reply.get("pending") is True:
+            check_pending(reply, run_id, station_id)
+        else:
+            payload = check(reply, "result", "monitor")
+            if reply["run_id"] != run_id or payload["station_id"] != station_id:
+                raise ValueError("peer reply has wrong station_id or run_id")
+            check_result(payload)
+            self.audit.write("peer_result", run_id=run_id, station_id=self.station_id,
+                             peer_station_id=station_id, url=url, message_id=reply["message_id"])
+        return reply
+
+
 def handler_for(station):
     class StationHandler(Handler):
         audit = station.audit
@@ -129,8 +155,12 @@ def handler_for(station):
             url = urlsplit(self.path)
             if url.path == "/health":
                 return {"station_id": station.station_id, "version": 1, "status": "ready"}
+            params = parse_qs(url.query)
+            run_id = params.get("run_id", [None])[0]
             if url.path == "/result":
-                return station.result(parse_qs(url.query).get("run_id", [None])[0])
+                return station.result(run_id)
+            if url.path == "/peer-result":
+                return station.peer_result(params.get("station_id", [None])[0], run_id)
             raise ValueError("unknown endpoint")
 
         def post(self, message):
@@ -145,12 +175,14 @@ def main(argv=None):
     parser.add_argument("--station-id", required=True)
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=9100)
+    parser.add_argument("--config", help="network JSON with station addresses for direct peer reads")
     parser.add_argument("--data-dir", default="data/station")
     parser.add_argument("--limits", help="existing station safety limits JSON; omitted means fail closed")
     args = parser.parse_args(argv)
     directory = Path(args.data_dir)
+    peers = json.loads(Path(args.config).read_text(encoding="utf-8"))["stations"] if args.config else None
     station = Station(args.station_id, str(directory / "station.sqlite3"), directory / "station.jsonl",
-                      load_limits(args.limits) if args.limits else None)
+                      load_limits(args.limits) if args.limits else None, peers=peers)
     server = Server((args.host, args.port), handler_for(station))
     worker = threading.Thread(target=station.work, daemon=True)
     worker.start()

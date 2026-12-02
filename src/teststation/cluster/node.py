@@ -5,12 +5,12 @@ import sqlite3
 import threading
 import time
 import urllib.parse
-import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from .contract import MAX_MESSAGE_BYTES, ROLES, envelope, next_message_id, validate
 from .health import RunBlocked
+from .protocol import cluster_endpoints, station_request
 from .longrun import LongRun
 from .roles import process, self_test
 from .orchestrator import ApprovalRequired, Orchestrator
@@ -39,6 +39,10 @@ class Node:
                 state TEXT NOT NULL DEFAULT 'pending', result TEXT, error TEXT);
             CREATE TABLE IF NOT EXISTS outbox (
                 id TEXT PRIMARY KEY, body TEXT NOT NULL, delivered INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS delivery_receipts (
+                message_id TEXT PRIMARY KEY, run_id TEXT NOT NULL,
+                target TEXT NOT NULL, url TEXT NOT NULL, alternate INTEGER NOT NULL);
+            CREATE INDEX IF NOT EXISTS delivery_receipts_run ON delivery_receipts(run_id);
             CREATE TABLE IF NOT EXISTS retry_jobs (
                 id TEXT PRIMARY KEY, ready_at REAL NOT NULL, started INTEGER NOT NULL DEFAULT 0);
         """)
@@ -67,9 +71,14 @@ class Node:
             self.db.execute("INSERT OR IGNORE INTO inbox(id,body) VALUES (?,?)", (message["message_id"], body))
         return {"accepted": True, "duplicate": existing is not None, "message_id": message["message_id"]}
 
-    def results(self):
+    def results(self, run_id=None):
+        sql = "SELECT id,state,result,error,body FROM inbox"
+        params = ()
+        if run_id is not None:
+            sql += " WHERE json_extract(body, '$.run_id') = ?"
+            params = (run_id,)
         with self.lock:
-            rows = self.db.execute("SELECT id,state,result,error,body FROM inbox ORDER BY rowid").fetchall()
+            rows = self.db.execute(sql + " ORDER BY rowid", params).fetchall()
         results = []
         for message_id, state, result, error, body in rows:
             message = json.loads(body)
@@ -80,6 +89,15 @@ class Node:
                 retry = message["payload"].get("retry")
                 results[-1]["retry_of"] = retry.get("root_message_id") if isinstance(retry, dict) else None
         return results
+
+    def deliveries(self, run_id):
+        with self.lock:
+            rows = self.db.execute(
+                "SELECT message_id,target,url,alternate FROM delivery_receipts WHERE run_id=? ORDER BY rowid",
+                (run_id,),
+            ).fetchall()
+        return [{"message_id": mid, "target": target, "url": url, "alternate": bool(alternate)}
+                for mid, target, url, alternate in rows]
 
     def audit(self, run_id=None, approver=None):
         # SCRUM-31: this node's audit log entries, read-only, for the web app.
@@ -216,9 +234,13 @@ class Node:
         outgoing = envelope(run_id, "reasoner_reporter", payload, self.role, self._report_id(root_id))
         self._complete(message_id, payload, outgoing, escalation=f"after {attempts} attempts: {stop_reason}")
 
-    def tick(self):
+    def tick(self, message_id=None):
         with self.lock:
-            pending = self.db.execute("SELECT id,body FROM inbox WHERE state='pending'").fetchall()
+            # Distributed workers authorize one committed job at a time. They must
+            # not incidentally replay other pending hardware commands after restart.
+            sql = "SELECT id,body FROM inbox WHERE state='pending'"
+            pending = self.db.execute(sql + (" AND id=?" if message_id is not None else ""),
+                                      (message_id,) if message_id is not None else ()).fetchall()
         for message_id, body in pending:
             message = json.loads(body)
             try:
@@ -264,15 +286,20 @@ class Node:
             outgoing_rows = self.db.execute("SELECT id,body FROM outbox WHERE delivered=0").fetchall()
         for message_id, body in outgoing_rows:
             try:
-                target = json.loads(body)["target"]
-                request = urllib.request.Request(self.peers[target] + "/messages", data=body.encode(),
-                                                 headers={"Content-Type": "application/json"})
-                with urllib.request.urlopen(request, timeout=1) as response:
-                    ack = json.load(response)
-                if ack.get("accepted") is not True or ack.get("message_id") != message_id:
+                message = json.loads(body)
+                target = message["target"]
+                endpoints = self.peers[target]
+                url, ack = station_request(endpoints, "/messages", message, timeout=1)
+                if (not isinstance(ack, dict) or ack.get("accepted") is not True
+                        or ack.get("message_id") != message_id):
                     continue
                 with self.lock, self.db:
                     self.db.execute("UPDATE outbox SET delivered=1 WHERE id=?", (message_id,))
+                    primary = endpoints if isinstance(endpoints, str) else endpoints[0]
+                    self.db.execute(
+                        "INSERT OR IGNORE INTO delivery_receipts VALUES (?,?,?,?,?)",
+                        (message_id, message["run_id"], target, url, url != primary),
+                    )
             except (OSError, ValueError, KeyError):
                 pass  # Durable outbox remains pending until the peer recovers.
 
@@ -308,8 +335,10 @@ def handler_for(node):
                     self.reply(200, self_test(node.role, node.station, fault))
                 except ValueError as exc:
                     self.reply(400, {"error": str(exc)})
-            elif self.path == "/results":
-                self.reply(200, node.results())
+            elif url.path == "/results":
+                self.reply(200, node.results(query.get("run_id")))
+            elif url.path == "/deliveries":
+                self.reply(200, node.deliveries(query.get("run_id")))
             elif url.path == "/audit":
                 self.reply(200, node.audit(query.get("run"), query.get("approver")))
             elif url.path == "/longrun":
@@ -343,14 +372,14 @@ def main(argv=None):
     args = parser.parse_args(argv)
     config = json.loads(Path(args.config).read_text())
     endpoint = config[args.role]
-    peers = {role: f"http://{settings['host']}:{settings['port']}" for role, settings in config.items()}
+    peers = cluster_endpoints(config)
     node = Node(args.role, str(Path(args.data_dir) / (args.role + ".sqlite3")), peers,
                 load_limits(args.limits) if args.limits else None)
     server = ThreadingHTTPServer((endpoint.get("bind", endpoint["host"]), endpoint["port"]), handler_for(node))
     server.daemon_threads = True
     worker = threading.Thread(target=node.work, daemon=True)
     worker.start()
-    print(f"{args.role} ready at {peers[args.role]}", flush=True)
+    print(f"{args.role} listening on {server.server_address}; peers use {', '.join(peers[args.role])}", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

@@ -11,7 +11,7 @@ import time
 import uuid
 from pathlib import Path
 from urllib.error import HTTPError
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 from .contract import validate
 from .protocol import Audit, Server, batch, event, request
@@ -36,7 +36,7 @@ def wait_for(callback, timeout=15):
     raise TimeoutError(f"condition not met within {timeout}s: {last}")
 
 
-def rejected(url, message):
+def rejected(url, message=None):
     try:
         request(url, message)
     except HTTPError as exc:
@@ -61,6 +61,23 @@ def verify_result(snapshot, station_ids, expected="passed"):
                 "result is for another batch")
 
 
+def peer_result_url(station_url, peer_id, run_id):
+    return station_url + "/peer-result?" + urlencode({"station_id": peer_id, "run_id": run_id})
+
+
+def verify_peers(stations, snapshot, expected):
+    rows = {row["station_id"]: row for row in snapshot["stations"]}
+    for station in stations:
+        sid = station["station_id"]
+        for peer_id, peer in rows.items():
+            if peer_id == sid:
+                continue
+            reply = request(peer_result_url(station["url"], peer_id, snapshot["run_id"]), timeout=4)
+            validate(reply)
+            require(reply == peer["result"] and reply["payload"]["status"] == expected,
+                    f"{sid} read the wrong result from {peer_id}")
+
+
 def _station_child(argv):
     """Test fixture: production station/handler, with file barriers around ACK and execution.
 
@@ -68,9 +85,10 @@ def _station_child(argv):
     transport, contract, persistence, safety, or execution implementation is replaced.
     """
     from .station import Station, handler_for
-    sid, port, directory = argv
+    sid, host, port, directory = argv
     directory = Path(directory)
-    station = Station(sid, str(directory / "station.sqlite3"), directory / "station.jsonl")
+    peers = json.loads((directory.parent / "network.json").read_text(encoding="utf-8"))["stations"]
+    station = Station(sid, str(directory / "station.sqlite3"), directory / "station.jsonl", peers=peers)
     production_handler = handler_for(station)
 
     class GatedHandler(production_handler):
@@ -86,10 +104,10 @@ def _station_child(argv):
         wait_for(lambda: (directory.parent / "execute-open").exists(), 30)
         station.work()
     threading.Thread(target=work, daemon=True).start()
-    Server(("127.0.0.1", int(port)), GatedHandler).serve_forever()
+    Server((host, int(port)), GatedHandler).serve_forever()
 
 
-def run_local(log, count=4):
+def run_local(log, count=4, host="127.0.0.1"):
     log = Path(log).resolve()
     log.parent.mkdir(parents=True, exist_ok=True)
     processes = {}
@@ -97,7 +115,7 @@ def run_local(log, count=4):
     checks = []
     suite_id = "protocol-" + uuid.uuid4().hex
     audit = Audit(log)
-    audit.write("protocol_test_started", run_id=suite_id, mode="local-tcp", stations=count)
+    audit.write("protocol_test_started", run_id=suite_id, mode="local-tcp", stations=count, host=host)
     scratch = Path("data/network-tests")
     scratch.mkdir(parents=True, exist_ok=True)
     error = None
@@ -106,19 +124,22 @@ def run_local(log, count=4):
         with tempfile.TemporaryDirectory(prefix="suite-", dir=scratch) as temp:
             root = Path(temp).resolve()
             # Reserve distinct OS-assigned ports; child processes then bind them.
-            sockets = [socket.socket() for _ in range(count + 1)]
+            sockets = [socket.socket() for _ in range(count + 2)]
             try:
                 for sock in sockets:
-                    sock.bind(("127.0.0.1", 0))
+                    sock.bind((host, 0))
                 ports = [sock.getsockname()[1] for sock in sockets]
             finally:
                 for sock in sockets:
                     sock.close()
             ids = [f"station_{i+1}" for i in range(count)]
-            urls = {sid: f"http://127.0.0.1:{port}" for sid, port in zip(ids, ports)}
-            coordinator_url = f"http://127.0.0.1:{ports[-1]}"
+            urls = {sid: f"http://{host}:{port}" for sid, port in zip(ids, ports)}
+            coordinator_url = f"http://{host}:{ports[count]}"
+            # The first address for one station has no listener, so both the
+            # coordinator and its peers must reach it via its alternate address.
+            endpoints = {**urls, ids[0]: [f"http://{host}:{ports[-1]}", urls[ids[0]]]}
             config = root / "network.json"
-            config.write_text(json.dumps({"stations": urls}))
+            config.write_text(json.dumps({"stations": endpoints}), encoding="utf-8")
 
             def spawn(name, args):
                 output = (root / (name + ".output")).open("w+", encoding="utf-8")
@@ -142,14 +163,19 @@ def run_local(log, count=4):
                 for sid, port in zip(ids, ports):
                     directory = root / sid
                     directory.mkdir()
-                    spawn(sid, ["teststation.cluster.protocol_test", "--station-child", sid, str(port), str(directory)])
+                    spawn(sid, ["teststation.cluster.protocol_test", "--station-child", sid, host, str(port), str(directory)])
                 spawn("coordinator", ["teststation", "coordinator", "--config", str(config),
-                      "--port", str(ports[-1]), "--log", str(log), "--station-timeout", "5",
+                      "--host", host, "--port", str(ports[count]), "--log", str(log), "--station-timeout", "5",
                       "--request-timeout", "2", "--run-timeout", "20"])
                 discovered = request(coordinator_url + "/stations")
                 require([r["station_id"] for r in discovered] == sorted(ids), "discovery lost a station")
                 require(all(r["status"] == "ready" for r in discovered), "station not reachable")
                 checks.append("discovery_by_station_id")
+                require(discovered[0]["url"] == urls[ids[0]], "discovery did not use alternate address")
+                checks.append("alternate_station_address")
+
+                rejected(peer_result_url(urls[ids[0]], ids[1], suite_id))
+                rejected(peer_result_url(urls[ids[0]], "unconfigured", suite_id))
 
                 # Hold ACK responses until every station has received the batch.
                 # A sequential dispatcher cannot pass this barrier within its HTTP timeout.
@@ -169,6 +195,9 @@ def run_local(log, count=4):
                 snapshot = wait_for(lambda: (r if all(s["ack"] for s in r["stations"]) else None)
                                     if (r := request(coordinator_url + "/runs/" + run_id)) else None)
                 checks.append("every_station_acknowledged")
+                require(request(peer_result_url(urls[ids[0]], ids[1], run_id)) == {
+                    "pending": True, "run_id": run_id, "station_id": ids[1],
+                }, "peer did not report a pending run")
 
                 first = snapshot["stations"][0]
                 ack = first["ack"]
@@ -212,7 +241,7 @@ def run_local(log, count=4):
                 # successful batch and an executor failure, over the same sockets.
                 sid = ids[-1]
                 spawn(sid, ["teststation.cluster.protocol_test", "--station-child", sid,
-                            str(ports[count-1]), str(root / sid)])
+                            host, str(ports[count-1]), str(root / sid)])
                 for suffix, command, expected in [
                     ("success", {"action": "simulate_dut"}, "passed"),
                     ("failure", {"action": "no_such_action"}, "failed"),
@@ -222,12 +251,19 @@ def run_local(log, count=4):
                     request(coordinator_url + "/batches", batch(rid, "*", [command]))
                     final = wait_for(lambda: r if (r := request(coordinator_url + "/runs/" + rid))["finished"] else None)
                     verify_result(final, ids, expected)
+                    verify_peers(discovered, final, expected)
                     for row in final["stations"]:
                         require(request(coordinator_url + "/messages", row["result"])["duplicate"], "result replay changed state")
                         wrong = copy.deepcopy(row["result"])
                         wrong["payload"]["results"][0]["message_id"] = "not-this-command"
                         rejected(coordinator_url + "/messages", wrong)
                     checks.append(suffix + "_results_tagged_and_replay_safe")
+                checks.append("direct_peer_reads_pending_pass_and_failure")
+                peer_rows = [json.loads(line) for line in (root / ids[0] / "station.jsonl").read_text().splitlines()]
+                require(any(row["event"] == "peer_result" for row in peer_rows), "peer results were not logged")
+                require(any(row["event"] == "rejected" and row["path"].startswith("/peer-result?")
+                            for row in peer_rows), "peer rejections were not logged")
+                checks.append("peer_reads_and_rejections_logged")
                 rows = [json.loads(line) for line in log.read_text().splitlines()]
                 require(any(r["event"] == "rejected" for r in rows), "rejections were not logged")
                 require(any(r["event"] == "unreachable" for r in rows), "disconnect was not logged")
@@ -271,6 +307,8 @@ def run_live(url, log):
         result = wait_for(lambda: r if (r := request(url + "/runs/" + quote(rid, safe="")))["finished"] else None, 60)
         verify_result(result, [s["station_id"] for s in stations])
         checks.append("all_acks_and_tagged_results")
+        verify_peers(stations, result, "passed")
+        checks.append("direct_peer_results")
         rejected(url + "/messages", {"broken": True})
         checks.append("malformed_message_rejected")
     except Exception as exc:
@@ -289,9 +327,15 @@ def main(argv=None):
     parser = argparse.ArgumentParser(prog="teststation protocol-test", description=__doc__)
     parser.add_argument("--log", default="data/network/protocol-test.jsonl")
     parser.add_argument("--stations", type=int, default=4, help="local station subprocesses (minimum 2)")
+    parser.add_argument("--host", default="127.0.0.1", help="local TCP test bind and connect IPv4 address")
     parser.add_argument("--coordinator", help="live coordinator URL: smoke checks only, no process kill")
     args = parser.parse_args(argv)
-    report = run_live(args.coordinator.rstrip('/'), args.log) if args.coordinator else run_local(args.log, args.stations)
+    if args.coordinator and args.host != "127.0.0.1":
+        parser.error("--host applies only to the local TCP test")
+    if args.coordinator:
+        report = run_live(args.coordinator.rstrip("/"), args.log)
+    else:
+        report = run_local(args.log, args.stations, args.host)
     print(json.dumps(report, indent=2))
     return 0 if report["status"] == "passed" else 1
 

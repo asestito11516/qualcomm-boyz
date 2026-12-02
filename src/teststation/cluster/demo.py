@@ -6,18 +6,10 @@ import subprocess
 import sys
 import tempfile
 import time
-import urllib.request
 from pathlib import Path
 
 from .contract import ROLES, envelope
-
-
-
-def request(url, message=None):
-    data = json.dumps(message).encode() if message is not None else None
-    req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=2) as response:
-        return json.load(response)
+from .protocol import request
 
 
 def wait_for(callback, timeout=15):
@@ -33,7 +25,7 @@ def wait_for(callback, timeout=15):
     raise TimeoutError("node did not reach expected state")
 
 
-def run_demo():
+def run_demo(host="127.0.0.1"):
     processes = {}
     scratch = Path("data")
     scratch.mkdir(exist_ok=True)
@@ -41,16 +33,20 @@ def run_demo():
         # Reserve distinct ports together, then release them for child servers.
         sockets = [socket.socket() for _ in ROLES]
         try:
+            unavailable = "127.0.0.2" if host == "127.0.0.1" else "127.0.0.1"
             for sock in sockets:
-                sock.bind(("127.0.0.1", 0))
-            config = {role: {"host": "127.0.0.1", "port": sock.getsockname()[1]}
+                sock.bind((host, 0))
+            # Every role advertises an unavailable primary address. Forwarding
+            # must fall back to the alternate address on the actual listener.
+            config = {role: {"host": unavailable, "alternate_hosts": [host],
+                             "bind": host, "port": sock.getsockname()[1]}
                       for role, sock in zip(ROLES, sockets)}
         finally:
             for sock in sockets:
                 sock.close()
         config_path = Path(directory) / "cluster.json"
         config_path.write_text(json.dumps(config))
-        urls = {role: f"http://127.0.0.1:{config[role]['port']}" for role in ROLES}
+        urls = {role: f"http://{host}:{config[role]['port']}" for role in ROLES}
 
         def start(role):
             processes[role] = subprocess.Popen(
@@ -100,15 +96,17 @@ def run_demo():
                 print(f"PASS: abrupt restart of {role}, queued delivery, prior results intact")
             # Duplicate requests must not create another downstream result.
             assert len(request(urls[ROLES[-1]] + "/results")) == 5
-            print("PASS: four-node hello-world and all four restart checks")
+            print("PASS: four-node delivery via alternate addresses and all four restart checks")
         finally:
             for role in list(processes):
                 stop(role)
 
 
 def main(argv=None):
-    argparse.ArgumentParser(prog="teststation cluster-demo", description=__doc__).parse_args(argv)
-    run_demo()
+    parser = argparse.ArgumentParser(prog="teststation cluster-demo", description=__doc__)
+    parser.add_argument("--host", default="127.0.0.1", help="local IPv4 address for all demo listeners")
+    args = parser.parse_args(argv)
+    run_demo(args.host)
 
 
 if __name__ == "__main__":

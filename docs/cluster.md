@@ -1,5 +1,11 @@
 # UNO Q node roles and inter-node contract (SCRUM-16/17, SCRUM-21)
 
+For the distributed runtime with elected coordination, replicated work and
+movable roles, see [distributed networking](distributed-networking.md).
+`teststation peer` replaces the fixed-role deployment described below while
+reusing its processing, policy and safety code. The legacy commands remain
+available for compatibility and their existing tests.
+
 Code: `src/teststation/cluster/`. Python 3.10+; the node itself uses only the
 standard library plus `teststation.safety`. Run on each UNO Q's Linux side.
 This implementation establishes the message pipeline using simulated I/O.
@@ -111,11 +117,31 @@ teststation node --role reasoner_reporter
 ```
 
 Each node defaults to its own database under `data/nodes/` and reads
-`config/cluster.json`. For four boards, change `config/cluster.json` hosts to their reachable addresses and use `bind: "0.0.0.0"`
-on the corresponding entries. Copy the same config to all boards and start
-only the assigned role on each. Use a trusted isolated network: this prototype
-HTTP transport has no authentication or TLS. Physical four-board validation
-is still required; local processes prove the software message/recovery path.
+`config/cluster.json`. For four boards, set each role's `host` to its preferred
+reachable address. For a board on both Ethernet and Wi-Fi, list its other
+addresses in `alternate_hosts` and bind the listener to both interfaces:
+
+```json
+"monitor": {
+  "host": "192.168.10.22",
+  "alternate_hosts": ["192.168.20.22"],
+  "bind": "0.0.0.0",
+  "port": 8712
+}
+```
+
+Every address for a role must reach the same process and database on that port.
+Copy the configuration to all boards and start one assigned role on each.
+Node-to-node delivery, health checks, and the web app try the preferred address
+first, then alternates on a connection failure. If every address fails, the
+outbox keeps the same message ID and retries. Use a trusted isolated lab
+network: this prototype HTTP transport has no authentication or TLS.
+
+The demo forces alternate-address delivery on every hop. To run it with local
+processes bound to an Ethernet or Wi-Fi IPv4 address, use
+`teststation cluster-demo --host LOCAL_IPV4`. On the boards, submit a simulated
+run and verify that the reporter's result contains all four roles in order.
+To exercise physical failover, repeat with the preferred link disconnected.
 
 Submit a run using the executor endpoint:
 
