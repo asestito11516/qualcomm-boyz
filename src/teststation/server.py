@@ -12,6 +12,8 @@ server hands it to the browser. Everything the app shows comes from the
     POST /api/runs/evaluate           store the verdict in every run file
     POST /api/runs/<file>/evaluate    store the verdict in one run file
     GET  /api/runs/<file>/report      download one run's failure report (Markdown)
+    GET  /api/runs/<file>/detail      one run's timeline, measurement chart,
+                                      raw logs and triage with citations
     GET  /api/stations                every station's safety limits
     GET  /api/health                  run the station health check now
     GET  /api/dashboard?n=10          station status: nodes, health, runs in
@@ -25,6 +27,7 @@ server hands it to the browser. Everything the app shows comes from the
     POST /api/cluster/classifier-suite/baseline  record the latest report as baseline
     GET  /api/audit                   every node's audit log, merged by time
     GET  /api/audit/export            the same audit log as a CSV download
+    GET  /api/longrun                 every node's long-duration runs and trends
 
 Both audit addresses take optional ?run=RUN_ID&approver=NAME filters and
 only read the log; nothing in the browser can add to or change it.
@@ -58,6 +61,7 @@ from .dashboard import DEFAULT_VERDICTS, build_dashboard
 from .cluster.evaluation import run_suite
 from .loader import _inspect, _summarise, scan_presets
 from .report import build_report
+from .rundetail import build_detail
 from .runs import RunError, judge_run, load_run, record_verdict, scan_runs
 from .safety import LimitsConfigError, load_limits
 
@@ -274,6 +278,27 @@ def _audit_entries(peers, run_id=None, approver=None):
 
 
 #####################################################
+# Collects the long runs (SCRUM-46) from every node. Each node keeps its
+# own long runs in its own database, so the server asks each one over
+# HTTP, the same way it reads the audit log.
+#
+# In:  peers - {role: base url} of every node in cluster.json
+# Out: (runs, unreachable): every node's long runs, each with a "node"
+#      key naming the role that holds it, and the roles that could not
+#      be asked (offline nodes)
+#
+#####################################################
+def _longruns(peers):
+    runs, unreachable = [], []
+    for role, url in peers.items():
+        try:
+            runs += [{**run, "node": role} for run in _node_request(url + "/longrun")]
+        except (OSError, ValueError):
+            unreachable.append(role)
+    return runs, unreachable
+
+
+#####################################################
 # Creates the Flask app for one set of folders.
 #
 # In:  presets_dir - the folder of preset files
@@ -447,6 +472,16 @@ def create_app(presets_dir="presets", runs_dir="runs", config_dir="config", mesh
         return Response(text, mimetype="text/markdown", headers={
             "Content-Disposition": f'attachment; filename="{path.stem}_report.md"',
         })
+
+    @app.get("/api/runs/<name>/detail")
+    def run_detail(name):
+        path = run_path(name)
+        try:
+            # load_run gives (run, preset); "*" passes them as the last two
+            # arguments.
+            return jsonify(build_detail(name, *load_run(path, presets_dir)))
+        except RunError as e:
+            return jsonify({"error": "run could not be loaded", "problems": e.problems}), 422
 
     @app.post("/api/runs/evaluate")
     def evaluate_all():
@@ -631,6 +666,13 @@ def create_app(presets_dir="presets", runs_dir="runs", config_dir="config", mesh
         return Response(to_csv(entries), mimetype="text/csv", headers={
             "Content-Disposition": 'attachment; filename="audit_log.csv"',
         })
+
+    # Long-duration runs ------------------------------------------------
+
+    @app.get("/api/longrun")
+    def longrun():
+        runs, unreachable = _longruns(peers())
+        return jsonify({"runs": runs, "unreachable": unreachable})
 
     # The React app ---------------------------------------------------
 

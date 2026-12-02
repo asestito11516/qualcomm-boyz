@@ -6,6 +6,8 @@
   "set_simulated_voltage": {"tier": 2, "bounds": {"voltage_v": [0, 5]}},
   "read_pin": {"tier": 1},
   "set_output": {"tier": 2, "bounds": {"pin": [0, 13], "voltage_v": [0, 5], "current_a": [0, 0.05]}},
+  "start_longrun": {"tier": 2, "bounds": {"interval_s": [1, 86400], "max_drift": [0, 5], "stop_on_failure": [0, 1]}},
+  "stop_longrun": {"tier": 1},
   "start_hardware": {"tier": 3},
   "delete_data": {"tier": 3}
 }

@@ -248,6 +248,13 @@ p:last-child { margin-bottom: 0; }
 .field-hint { margin: -0.55rem 0 0; font-size: 0.83rem; color: var(--muted); display: flex; gap: 0.45rem; align-items: center; flex-wrap: wrap; }
 /* Audit log filters (Cluster page): side by side, stacked on a phone. */
 .audit-filters { grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); margin-bottom: 1rem; }
+/* Long-duration runs (Cluster page): one block per run, one chart per measurement. */
+.longrun + .longrun { margin-top: 1.5rem; padding-top: 1.5rem; border-top: 1px solid var(--border); }
+.trend-chart { width: 100%; min-width: 10rem; max-width: 20rem; height: auto; }
+.trend-band { fill: var(--good-bg); }
+.trend-baseline { stroke: var(--muted); stroke-dasharray: 3 3; stroke-width: 1; }
+.trend-line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; }
+.trend-alert { fill: var(--bad); }
 input, select, textarea {
   font: inherit;
   color: var(--text);
@@ -770,3 +777,21 @@ tr.subrow td { background: var(--surface-2); max-width: 0; }
   .communication-events li { grid-template-columns: 10px 1fr; }
   .communication-events time { grid-column: 2; }
 }
+
+/* Run detail */
+
+.measurements, .log { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.6rem; }
+.measurement { border: 1px solid var(--border); border-radius: 10px; padding: 0.6rem 0.8rem; }
+.measurement-head { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+.measurement-head .push { margin-left: auto; }
+.chart-track { width: 100%; height: 36px; display: block; }
+.chart-rail { fill: var(--border); }
+.chart-allowed { fill: var(--good-bg); stroke: var(--good); stroke-width: 1; }
+.chart-dot.good { fill: var(--good); }
+.chart-dot.bad { fill: var(--bad); }
+.log { gap: 0; font-family: var(--mono); font-size: 0.82rem; max-height: 22rem; overflow: auto; }
+.log li { display: flex; gap: 0.7rem; padding: 0.15rem 0.4rem; border-radius: 4px; }
+.log-no { color: var(--muted); min-width: 1.5rem; text-align: right; user-select: none; }
+.log code { white-space: pre-wrap; overflow-wrap: anywhere; }
+.cited { background: var(--warn-bg); outline: 1px solid var(--warn); }
+.citation { margin-right: 0.6rem; font-weight: 600; }

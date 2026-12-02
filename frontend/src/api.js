@@ -36,6 +36,8 @@ export const api = {
   savePreset: (id, yaml) => call("PUT", `/api/presets/${encodeURIComponent(id)}`, { yaml }),
 
   runs: () => call("GET", "/api/runs"),
+  // One run's timeline, measurement chart, raw logs and triage (story 7.2).
+  runDetail: (file) => call("GET", `/api/runs/${encodeURIComponent(file)}/detail`),
   evaluateRun: (file) => call("POST", `/api/runs/${encodeURIComponent(file)}/evaluate`),
   evaluateAll: () => call("POST", "/api/runs/evaluate"),
   // An address, not a call: used as a link so the browser downloads the file.
@@ -82,6 +84,9 @@ export const api = {
   audit: (run, approver) => call("GET", `/api/audit${auditQuery(run, approver)}`),
   // An address, not a call: used as a link so the browser downloads the CSV.
   auditCsvUrl: (run, approver) => `/api/audit/export${auditQuery(run, approver)}`,
+
+  // Long-duration runs (SCRUM-46): every node's runs, with their trends.
+  longruns: () => call("GET", "/api/longrun"),
 };
 
 // "?run=...&approver=..." with only the filters that are set, or "".

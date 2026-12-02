@@ -3,7 +3,10 @@ import statistics
 
 from .classifier import TAGS, classify
 from .health import RunBlocked, explain
+from .longrun import LongRun
+from .retry import classify_history, record_outcome
 from ..safety import SafeCommandExecutor, SafetyValidator, load_limits
+from ..safety.limits import StationLimits
 from ..safety.mock_hardware import MockHardware
 
 # Executor actions that would touch DUT pins; each must also pass the station's safety limits.
@@ -103,6 +106,20 @@ def process(role, message, orchestrator, station=None):
                 return simulated_dut_io(payload)
             if action == "set_simulated_voltage":
                 return {"mode": "simulation", "voltage_v": arguments["voltage_v"]}
+            if action == "start_longrun":
+                # SCRUM-46: begin sampling the station every interval_s seconds. The node's
+                # worker takes the samples (Node.tick); this only records the schedule.
+                # The policy has already bounded all three arguments (they are all numbers).
+                LongRun(orchestrator.db, role).start(
+                    message["run_id"], arguments["interval_s"], max_drift=arguments["max_drift"],
+                    stop_on_failure=bool(arguments["stop_on_failure"]))
+                return {"mode": "simulation", "longrun": message["run_id"]}
+            if action == "stop_longrun":
+                # SCRUM-46: stop the long run whose id is this message's run_id. Stopping only
+                # ends sampling (tier 1); the stored trend stays. Stopping a run that already
+                # stopped does nothing; an unknown run id is an error.
+                LongRun(orchestrator.db, role).stop(message["run_id"], "stopped by operator")
+                return {"mode": "simulation", "longrun": message["run_id"], "stopped": True}
             if action in STATION_ACTIONS:
                 result = station.execute({**arguments, "action": action})
                 if not result.accepted:
@@ -116,6 +133,11 @@ def process(role, message, orchestrator, station=None):
         payload["reference"] = dispatch("read_reference", {}, lambda: simulated_reference_measurement(payload))
     elif role == "triage":
         payload["triage"] = dispatch("classify", {}, lambda: classify(payload))
+        retry = payload.get("retry")
+        if isinstance(retry, dict) and "root_message_id" in retry:
+            payload["retry_history"] = record_outcome(
+                payload.get("retry_history", []), retry["attempt"], payload["triage"]
+            )
     elif role == "reasoner_reporter":
         dispatch("draft_report", {}, lambda: None)
         triage = payload["triage"]
@@ -142,6 +164,11 @@ def process(role, message, orchestrator, station=None):
             summary += f" Operator review needed after {retry['attempt']} attempts. {retry['reason']}."
         elif retry.get("attempt", 1) > 1:
             summary += f" Finished after {retry['attempt']} attempts."
+        history = payload.get("retry_history", [])
+        threshold = retry.get("persistent_failure_threshold", StationLimits.persistent_failure_threshold)
+        classification = classify_history(history, threshold)
+        if classification != "undetermined":
+            summary += f" Retry classification: {classification}."
         payload["report"] = {
             "summary": summary, "tag": tag,
             "evidence": (["payload.health"] if "health" in payload else [])
@@ -150,6 +177,12 @@ def process(role, message, orchestrator, station=None):
         }
         if escalated:
             payload["report"]["retry_escalated"] = True
+        if history:
+            payload["report"].update(
+                retry_classification=classification,
+                retry_history=history,
+                persistent_failure_threshold=threshold,
+            )
     else:
         raise ValueError("unknown role")
     return payload

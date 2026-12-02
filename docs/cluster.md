@@ -261,6 +261,21 @@ its slot and sends the run for operator review. A run that exhausts its budget
 or is blocked by the retry safety check also produces a final report and a
 **Needs you** dashboard item.
 
+### Retry outcome classification (story 5.2)
+
+The Reporter labels a pass after an observed failure `intermittent`.
+It labels repeated identical failures `persistent` when the final sequence
+of consecutive failed attempts has the same triage category and diagnostic
+reasons. Otherwise the result is `undetermined`. A retry that starts but
+cannot produce a verdict is recorded as an error in the history.
+
+Set `persistent_failure_threshold` in the Executor's station JSON to override
+the default of 2 consecutive failures (including the original attempt).
+Set `max_retries` to control how many retries can supply evidence, subject to
+the automatic retry limit and safety checks above. The classification threshold
+is captured when the run starts. In the Cluster page, open the Reporter result's
+**Details** to see the label and the numbered outcomes with their diagnostic reasons.
+
 ## Failure classifier (story 4.3)
 
 The Triage node puts each failed run in one category with a confidence
