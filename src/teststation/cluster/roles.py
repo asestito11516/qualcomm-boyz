@@ -30,6 +30,23 @@ SIMULATED_SAMPLES = {
 
 
 def simulated_reference_measurement(payload):
+    arguments = payload.get("arguments", {})
+    if "scenario_id" in arguments:
+        from ..faults import generate_run
+
+        if payload.get("simulated_fault", "none") != "none":
+            raise ValueError("use scenario_id or simulated_fault, not both")
+        retry = payload.get("retry", {})
+        simulation = generate_run(arguments["scenario_id"],
+            station_id=arguments.get("station_id", "station_1"), run_id=payload.get("_simulation_run_id"),
+            seed=arguments.get("seed", 0), attempt=retry.get("attempt", arguments.get("attempt", 1)),
+            affected_station=arguments.get("affected_station", "station_1"))
+        samples = [row["voltage_v"] for row in simulation["readings"]]
+        # Do not hide dropouts behind a median of the remaining good samples.
+        voltage = statistics.median(samples) if all(v is not None for v in samples) else None
+        return {"voltage_v": voltage, "samples": samples, "min_v": 3.0, "max_v": 3.6,
+                "simulation": simulation}
+
     fault = payload.get("simulated_fault", "none")
     if fault not in SIMULATED_SAMPLES:
         raise ValueError(f"unknown simulated_fault {fault!r}; use one of {sorted(SIMULATED_SAMPLES)}")
@@ -113,7 +130,8 @@ def process(role, message, orchestrator, station=None):
 
         payload["execution"] = dispatch(action, arguments, execute)
     elif role == "monitor":
-        payload["reference"] = dispatch("read_reference", {}, lambda: simulated_reference_measurement(payload))
+        payload["reference"] = dispatch("read_reference", {}, lambda: simulated_reference_measurement(
+            {**payload, "_simulation_run_id": message["run_id"]}))
     elif role == "triage":
         payload["triage"] = dispatch("classify", {}, lambda: classify(payload))
     elif role == "reasoner_reporter":

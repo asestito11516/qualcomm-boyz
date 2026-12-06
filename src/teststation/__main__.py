@@ -199,6 +199,7 @@ def _serve(args):
 # main() runs each one. Everything after the command word is passed on, so
 # "teststation node --help" shows the node's own options.
 DELEGATED = {
+    "faults": ("faults", "generate simulated readings and list the fault catalog"),
     "start": ("cluster.launcher", "start the local peers and connected web app in one terminal"),
     "peer": ("cluster.mesh", "run a replicated peer for both networking workflows"),
     "distributed-demo": ("cluster.mesh_demo", "recordable failover and role reassignment demo"),

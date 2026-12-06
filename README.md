@@ -97,6 +97,8 @@ from the repository root.
 
 ## Commands
 
+For simulated reading faults and the testing-plan catalog, see [FAULTS.md](FAULTS.md).
+
 `python start.py` manages the physical boards from your laptop. Both workflows
 use the replicated runtime. The lower-level commands remain for debugging;
 normal board operation does not require opening a shell on every board.
