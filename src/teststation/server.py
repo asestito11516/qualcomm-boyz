@@ -12,6 +12,9 @@ server hands it to the browser. Everything the app shows comes from the
     POST /api/runs/evaluate           store the verdict in every run file
     POST /api/runs/<file>/evaluate    store the verdict in one run file
     GET  /api/runs/<file>/report      download one run's failure report (Markdown)
+    GET  /api/runs/<file>/summary     one run's plain-language summary (?ai=0 skips AI)
+    GET  /api/summary?ai=1            plain-language summary across every run (summary.py)
+    GET  /api/summary/markdown        the same summary as a Markdown download
     GET  /api/runs/<file>/detail      one run's timeline, measurement chart,
                                       raw logs and triage with citations
     GET  /api/stations                every station's safety limits
@@ -22,6 +25,7 @@ server hands it to the browser. Everything the app shows comes from the
     GET  /api/cluster/actions         the action policy and the simulated faults
     GET  /api/cluster/<role>/results  one node's processed messages
     POST /api/cluster/submit          send a new run to the executor
+    POST /api/cluster/approvals/<id>  approve a tier 3 action from the dashboard
     GET  /api/cluster/classifier-suite       latest scoring report and baseline
     POST /api/cluster/classifier-suite       evaluate labeled classifier cases
     POST /api/cluster/classifier-suite/baseline  record the latest report as baseline
@@ -32,9 +36,12 @@ server hands it to the browser. Everything the app shows comes from the
 Both audit addresses take optional ?run=RUN_ID&approver=NAME filters and
 only read the log; nothing in the browser can add to or change it.
 
-There is deliberately no approval address: tier 3 actions are approved with
-"teststation approve" in a local shell (see docs/cluster.md). The server is
-meant for a lab network, not for the public internet.
+Tier 3 actions are approved either with "teststation approve" in a local
+shell, or with the dashboard's Approve button. The server passes a dashboard
+approval on to the executor, which records it (cluster/approve.py), or
+refuses if dashboard approval is turned off there. There is no login, so
+anyone who can reach the server can approve: it is meant for a trusted lab
+network, not for the public internet.
 """
 
 import json
@@ -64,6 +71,7 @@ from .report import build_report
 from .rundetail import build_detail
 from .runs import RunError, judge_run, load_run, record_verdict, scan_runs
 from .safety import LimitsConfigError, load_limits
+from .summary import build_run_summary, build_summary, to_markdown
 
 # Preset ids double as file names, so only these characters are accepted
 # from the browser. This also stops a request reaching a file outside the
@@ -473,6 +481,31 @@ def create_app(presets_dir="presets", runs_dir="runs", config_dir="config", mesh
             "Content-Disposition": f'attachment; filename="{path.stem}_report.md"',
         })
 
+    # One run's summary is only rebuilt when its run file or preset file
+    # changes, so revisiting a run does not call the AI again.
+    run_summaries = {}
+    run_summaries_lock = threading.Lock()
+
+    @app.get("/api/runs/<name>/summary")
+    def run_summary(name):
+        path = run_path(name)
+        use_ai = request.args.get("ai", "1") != "0"
+        try:
+            run, preset = load_run(path, presets_dir)
+        except RunError as e:
+            return jsonify({"error": "run could not be loaded", "problems": e.problems}), 422
+        preset_file = presets_dir / f"{run.preset}.yaml"
+        stamp = (path.stat().st_mtime_ns, preset_file.stat().st_mtime_ns if preset_file.exists() else 0)
+        with run_summaries_lock:
+            cached = run_summaries.get((name, use_ai))
+        if cached and cached[0] == stamp:
+            return jsonify(cached[1])
+        result = build_run_summary(name, run, preset, use_ai=use_ai)
+        # A failed AI call is not kept, so the next visit tries again.
+        if not use_ai or result["narrative_by"] == "ai" or result["llm"]["llm_status"] == "disabled_missing_key":
+            with run_summaries_lock:
+                run_summaries[(name, use_ai)] = (stamp, result)
+        return jsonify(result)
     @app.get("/api/runs/<name>/detail")
     def run_detail(name):
         path = run_path(name)
@@ -494,6 +527,24 @@ def create_app(presets_dir="presets", runs_dir="runs", config_dir="config", mesh
             else:
                 results.append({"file": path.name, "result": verdict["result"], "problems": []})
         return jsonify(results)
+
+    # Lead summary ----------------------------------------------------
+
+    # ?ai=0 skips Gemini even when it is configured.
+    def lead_summary():
+        return build_summary(runs_dir, presets_dir, use_ai=request.args.get("ai", "1") != "0")
+
+    @app.get("/api/summary")
+    def summary():
+        return jsonify(lead_summary())
+
+    @app.get("/api/summary/markdown")
+    def summary_markdown():
+        # Links point back at this server, so they work from an email.
+        text = to_markdown(lead_summary(), link_base=request.host_url)
+        return Response(text, mimetype="text/markdown", headers={
+            "Content-Disposition": 'attachment; filename="test_summary.md"',
+        })
 
     # Stations --------------------------------------------------------
 
@@ -608,6 +659,34 @@ def create_app(presets_dir="presets", runs_dir="runs", config_dir="config", mesh
             return jsonify(rows)
         except (OSError, ValueError) as e:
             abort(502, description=f"{role} is not reachable: {e}")
+
+    @app.post("/api/cluster/approvals/<message_id>")
+    def approve_action(message_id):
+        # Only from a page of this server: a JSON body cannot be sent from
+        # another site without CORS, and a browser always says where a
+        # cross-site request came from.
+        origin = request.headers.get("Origin")
+        if origin and urllib.parse.urlsplit(origin).netloc != request.host:
+            abort(403, description="approvals are only accepted from this server's own pages")
+        body = request.get_json(silent=True)
+        if not request.is_json or not isinstance(body, dict):
+            abort(400, description="expected a JSON object")
+        forward = {"message_id": message_id, **{k: body.get(k) for k in ("by", "request_sha256")}}
+        req = urllib.request.Request(peers()["executor"] + "/approve", data=json.dumps(forward).encode(),
+                                     headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=_NODE_TIMEOUT_S * 5) as response:
+                return jsonify(json.load(response))
+        except urllib.error.HTTPError as e:
+            try:
+                reason = json.load(e).get("error", str(e))
+            except ValueError:
+                reason = str(e)
+            # 404 from the executor means an older node without the address.
+            status = e.code if e.code in (400, 403, 409) else 502
+            return jsonify({"error": reason}), status
+        except (OSError, ValueError) as e:
+            abort(502, description=f"executor is not reachable: {e}")
 
     @app.post("/api/cluster/submit")
     def submit():

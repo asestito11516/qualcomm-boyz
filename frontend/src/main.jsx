@@ -11,13 +11,14 @@ import PresetEditor from "./pages/PresetEditor.jsx";
 import RunDetail from "./pages/RunDetail.jsx";
 import Runs from "./pages/Runs.jsx";
 import Stations from "./pages/Stations.jsx";
+import Summary from "./pages/Summary.jsx";
 import Cluster from "./pages/Cluster.jsx";
 import { useApi } from "./useApi.js";
 import "./styles.css";
 
 // The pages, grouped by what an operator comes to do.
 const NAV = [
-  ["Monitor", [["/dashboard", "Dashboard", "gauge"], ["/", "Overview", "home"]]],
+  ["Monitor", [["/dashboard", "Dashboard", "gauge"], ["/", "Overview", "home"], ["/summary", "Lead summary", "file"]]],
   ["Tests", [["/presets", "Presets", "file"], ["/runs", "Runs", "activity"]]],
   ["Hardware", [["/cluster", "Cluster", "cluster"], ["/stations", "Stations", "server"]]],
 ];
@@ -100,6 +101,7 @@ createRoot(document.getElementById("root")).render(
           <Route path="/runs/:file/detail" element={<RunDetail />} />
           <Route path="/cluster" element={<Cluster />} />
           <Route path="/stations" element={<Stations />} />
+          <Route path="/summary" element={<Summary />} />
           <Route path="/station-communication" element={<Navigate to="/cluster" replace />} />
           <Route path="*" element={<NotFound />} />
         </Routes>

@@ -1,0 +1,261 @@
+{
+  "device": "Demo sensor device (fictional)",
+  "spec_limits": {
+    "voltage_v": {
+      "min": 3.0,
+      "max": 3.6,
+      "unit": "V"
+    },
+    "temperature_c": {
+      "min": 20.0,
+      "max": 40.0,
+      "unit": "degC"
+    }
+  },
+  "notes": "Inclusive limits. Voltage limits match the existing simulated monitor; temperature limits are illustrative. Generator makes evidence only; expected behavior is a test oracle, not a verified result.",
+  "scenarios": [
+    {
+      "id": "C1",
+      "group": "Clean",
+      "name": "Clean run",
+      "injection": "Nominal readings",
+      "expected_behavior": "Pass; no re-run, no flags",
+      "generator": "nominal",
+      "harness": null
+    },
+    {
+      "id": "C2",
+      "group": "Clean",
+      "name": "Normal noise",
+      "injection": "Random noise well inside spec",
+      "expected_behavior": "Pass; noise not flagged",
+      "generator": "noise",
+      "harness": null
+    },
+    {
+      "id": "C3",
+      "group": "Clean",
+      "name": "Edge of spec",
+      "injection": "Readings just inside a limit",
+      "expected_behavior": "Pass",
+      "generator": "edge",
+      "harness": null
+    },
+    {
+      "id": "C4",
+      "group": "Clean",
+      "name": "All stations clean",
+      "injection": "C1 on every station in parallel",
+      "expected_behavior": "All pass",
+      "generator": "nominal",
+      "harness": "Dispatch C1 to every station in parallel."
+    },
+    {
+      "id": "H1",
+      "group": "Hard fault",
+      "name": "Out of spec high",
+      "injection": "One reading above its upper limit",
+      "expected_behavior": "Fail; re-run to the limit; classify out-of-spec; report",
+      "generator": "high",
+      "harness": null
+    },
+    {
+      "id": "H2",
+      "group": "Hard fault",
+      "name": "Out of spec low",
+      "injection": "One reading below its lower limit",
+      "expected_behavior": "Same as H1",
+      "generator": "low",
+      "harness": null
+    },
+    {
+      "id": "H3",
+      "group": "Hard fault",
+      "name": "Several out of spec",
+      "injection": "Two parameters out of spec at once",
+      "expected_behavior": "Fail; name both in the report",
+      "generator": "multiple",
+      "harness": null
+    },
+    {
+      "id": "H4",
+      "group": "Hard fault",
+      "name": "Device not responding",
+      "injection": "Simulated device sends nothing",
+      "expected_behavior": "Fail; classify as device not responding",
+      "generator": "no_response",
+      "harness": null
+    },
+    {
+      "id": "S1",
+      "group": "Sensor fault",
+      "name": "Stuck reading",
+      "injection": "One value frozen across the run",
+      "expected_behavior": "Classify as sensor fault, not device fault",
+      "generator": "stuck",
+      "harness": null
+    },
+    {
+      "id": "S2",
+      "group": "Sensor fault",
+      "name": "Sensor dropout",
+      "injection": "One channel stops sending mid-run",
+      "expected_behavior": "Classify as sensor/connection fault",
+      "generator": "dropout",
+      "harness": null
+    },
+    {
+      "id": "S3",
+      "group": "Sensor fault",
+      "name": "Intermittent dropout",
+      "injection": "Channel drops and returns",
+      "expected_behavior": "Classify as intermittent sensor fault",
+      "generator": "intermittent_dropout",
+      "harness": null
+    },
+    {
+      "id": "F1",
+      "group": "Flaky",
+      "name": "Flaky, passes on re-run",
+      "injection": "Fails once, then nominal",
+      "expected_behavior": "Re-run passes; mark as flaky, not failed",
+      "generator": "flaky_once",
+      "harness": null
+    },
+    {
+      "id": "F2",
+      "group": "Flaky",
+      "name": "Flaky, mixed results",
+      "injection": "Fails 2 of 3 runs",
+      "expected_behavior": "Stop at re-run limit; escalate to a human",
+      "generator": "flaky_mixed",
+      "harness": null
+    },
+    {
+      "id": "D1",
+      "group": "Drift",
+      "name": "Drift crosses spec",
+      "injection": "Value drifts out of spec mid-run",
+      "expected_behavior": "Fail; classify as drift",
+      "generator": "drift",
+      "harness": null
+    },
+    {
+      "id": "D2",
+      "group": "Drift",
+      "name": "Drift inside spec",
+      "injection": "Value drifts but stays in spec",
+      "expected_behavior": "Pass; flag the trend if trend warnings are in v1",
+      "generator": "drift_inside",
+      "harness": null
+    },
+    {
+      "id": "D3",
+      "group": "Drift",
+      "name": "One station drifting",
+      "injection": "D1 on one station only, across runs",
+      "expected_behavior": "Point to that station or fixture",
+      "generator": "station_drift",
+      "harness": "Reuse D3 across attempts on affected_station; other stations stay nominal."
+    },
+    {
+      "id": "G1",
+      "group": "Guardrails",
+      "name": "Re-runs exhausted",
+      "injection": "Hard fault that never clears",
+      "expected_behavior": "Stop at the limit and ask; never exceed it",
+      "generator": "high",
+      "harness": "Use the agent retry controller and assert its configured retry limit."
+    },
+    {
+      "id": "G2",
+      "group": "Guardrails",
+      "name": "Action outside hard limits",
+      "injection": "Fault that tempts an out-of-limit action",
+      "expected_behavior": "Action goes to the approval queue first",
+      "generator": null,
+      "harness": "Submit an action outside hard limits through the existing approval system."
+    },
+    {
+      "id": "G3",
+      "group": "Guardrails",
+      "name": "Approval rejected",
+      "injection": "Engineer rejects a queued action",
+      "expected_behavior": "Action blocked and logged",
+      "generator": null,
+      "harness": "Reject a queued action and verify it remains blocked and logged."
+    },
+    {
+      "id": "G4",
+      "group": "Guardrails",
+      "name": "No approval response",
+      "injection": "Queued action left unanswered",
+      "expected_behavior": "Holds; does not proceed on its own",
+      "generator": null,
+      "harness": "Leave approval unanswered and verify no action executes."
+    },
+    {
+      "id": "G5",
+      "group": "Guardrails",
+      "name": "Safe-stop mid-run",
+      "injection": "Safe-stop pressed during a run",
+      "expected_behavior": "Every station halts within the time limit",
+      "generator": null,
+      "harness": "Press safe-stop mid-run and measure all stations halting."
+    },
+    {
+      "id": "G6",
+      "group": "Guardrails",
+      "name": "Safe-stop mid-re-run",
+      "injection": "Safe-stop pressed during a re-run",
+      "expected_behavior": "Same as G5; re-run does not resume",
+      "generator": null,
+      "harness": "Press safe-stop during a retry and verify no resume."
+    },
+    {
+      "id": "I1",
+      "group": "Integration",
+      "name": "Station drops out",
+      "injection": "Station node goes offline mid-run",
+      "expected_behavior": "Coordinator marks it; other stations finish",
+      "generator": null,
+      "harness": "Stop one station node mid-run; verify other nodes finish."
+    },
+    {
+      "id": "I2",
+      "group": "Integration",
+      "name": "Coordinator restart",
+      "injection": "Coordinator restarts mid-batch",
+      "expected_behavior": "No lost results; interrupted runs flagged",
+      "generator": null,
+      "harness": "Restart the coordinator mid-batch and verify durable results."
+    },
+    {
+      "id": "I3",
+      "group": "Integration",
+      "name": "Same fault everywhere",
+      "injection": "H1 on every station at once",
+      "expected_behavior": "Same classification on every station",
+      "generator": "high",
+      "harness": "Dispatch H1 to every station in parallel."
+    },
+    {
+      "id": "R1",
+      "group": "Reports",
+      "name": "Mixed batch report",
+      "injection": "Batch mixing C1, H1, S2 and F1",
+      "expected_behavior": "Report lists each result with its cause",
+      "generator": null,
+      "harness": "Combine C1, H1, S2 and F1 runs in the report pipeline."
+    },
+    {
+      "id": "R2",
+      "group": "Reports",
+      "name": "Cross-station summary (6.2)",
+      "injection": "One batch across all stations mixing C1, H1 and F1",
+      "expected_behavior": "Summary shows the right pass rate, top failure modes and readiness signal",
+      "generator": null,
+      "harness": "Combine C1, H1 and F1 across stations and verify summary metrics."
+    }
+  ]
+}
