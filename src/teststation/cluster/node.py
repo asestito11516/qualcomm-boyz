@@ -10,7 +10,7 @@ from pathlib import Path
 
 from .approve import ApprovalRefused, DashboardApproval, request_digest
 from .contract import MAX_MESSAGE_BYTES, ROLES, envelope, next_message_id, validate
-from .health import RunBlocked
+from .health import RunBlocked, check_station
 from .protocol import cluster_endpoints, station_request
 from .longrun import LongRun
 from .roles import process, self_test
@@ -21,12 +21,17 @@ from ..safety.mock_hardware import MockHardware
 
 
 class Node:
-    def __init__(self, role, database, peers, limits=None, hardware=None, forward=True, approval=None):
+    def __init__(self, role, database, peers, limits=None, hardware=None, forward=True, preflight=False):
         self.role, self.peers = role, peers
         # Dashboard approval of tier 3 actions; only the executor holds
         # them (approve.py).
         self.approval = approval or DashboardApproval(enabled=None if role == "executor" else False)
         self.forward = forward
+        # With preflight on, an executor runs the station health check itself
+        # for any new run that arrives without one (e.g. sent straight to
+        # /messages rather than through the web API), attaches the result,
+        # and blocks the run when the station is unhealthy (SCRUM-19).
+        self.preflight = preflight and role == "executor" and all(r in peers for r in ROLES)
         # Physical commands pass the station's safety limits after the policy tier check.
         # No limits means fail-closed defaults; MockHardware stands in for Bridge RPC.
         self.station = SafeCommandExecutor(SafetyValidator(limits or load_limits()), hardware or MockHardware())
@@ -259,6 +264,8 @@ class Node:
                         if state == "pending":
                             self._retry(message)
                     continue
+                if self.preflight and message["step"] == "execute" and "health" not in message["payload"]:
+                    message["payload"] = {**message["payload"], "health": check_station(self.peers)}
                 payload = process(self.role, message, self.orchestrator, self.station)
                 if self.role == "executor":
                     payload.pop("retry", None)
@@ -400,12 +407,15 @@ def main(argv=None):
     parser.add_argument("--data-dir", default="data/nodes")
     parser.add_argument("--limits", help="station limits file, e.g. config/stations/station_1.json "
                                          "(default: fail-closed, no physical commands allowed)")
+    parser.add_argument("--no-preflight", dest="preflight", action="store_false",
+                        help="executor only: let runs without a health result through unchecked "
+                             "(transport demos/tests; real stations should keep the check)")
     args = parser.parse_args(argv)
     config = json.loads(Path(args.config).read_text())
     endpoint = config[args.role]
     peers = cluster_endpoints(config)
     node = Node(args.role, str(Path(args.data_dir) / (args.role + ".sqlite3")), peers,
-                load_limits(args.limits) if args.limits else None)
+                load_limits(args.limits) if args.limits else None, preflight=args.preflight)
     server = ThreadingHTTPServer((endpoint.get("bind", endpoint["host"]), endpoint["port"]), handler_for(node))
     server.daemon_threads = True
     worker = threading.Thread(target=node.work, daemon=True)

@@ -103,6 +103,40 @@ def _describe(step, preset):
 
 
 #####################################################
+# Says where a failure is put: on the station or the DUT, and why.
+#
+# In:  verdict - from judge_run, for a failed run
+# Out: e.g. "station/setup: the station failed its health check ..."
+#
+#####################################################
+def _tag_cell(verdict):
+    return f"{verdict.get('tag', 'untagged')}: {verdict.get('tag_reason', '')}".rstrip(": ")
+
+
+#####################################################
+# The pre-run station health check, one table row per check.
+#
+# In:  health - run.health: the result of cluster/health.py, free-form
+#               station readings, or {}
+# Out: a list of Markdown lines
+#
+#####################################################
+def _health_section(health):
+    if not health:
+        return ["No station health was recorded with this run."]
+    if "healthy" not in health:
+        # Free-form station readings, e.g. {"board_temp_c": 41.2}.
+        return _table(["Check", "Value"], [[k, v] for k, v in health.items()])
+    checks = health.get("checks") or []
+    lines = [f"**{'Healthy' if health.get('healthy') else 'UNHEALTHY'}**, checked at "
+             f"{health.get('checked_at', _NOT_RECORDED)}.", ""]
+    if checks:
+        lines += _table(["Check", "Node", "Status", "Detail"],
+                        [[c.get("check"), c.get("target"), c.get("status"), c.get("detail")] for c in checks])
+    return lines
+
+
+#####################################################
 # Builds the failure report for one run.
 #
 # In:  name   - what to call the run, usually its file name, e.g.
@@ -141,7 +175,7 @@ def build_report(name, run, preset):
         ["Firmware/build", run.firmware or _NOT_RECORDED],
         ["Started", run.started_at.isoformat() if run.started_at else _NOT_RECORDED],
         ["Evaluated", verdict["evaluated_at"]],
-    ])
+    ] + ([["Failure tag", _tag_cell(verdict)]] if failed else []))
 
     # One row per step that takes a reading. The verdict leaves out the
     # keys that do not apply (verdict.evaluate), so "measure" is only there
@@ -210,10 +244,7 @@ def build_report(name, run, preset):
     ])
 
     lines += ["", "## Station health", ""]
-    if run.health:
-        lines += _table(["Check", "Value"], [[k, v] for k, v in run.health.items()])
-    else:
-        lines.append("No station health was recorded with this run.")
+    lines += _health_section(run.health)
 
     lines += ["", "## Log excerpts", ""]
     if run.logs:

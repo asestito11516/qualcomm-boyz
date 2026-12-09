@@ -168,6 +168,54 @@ def test_executor_blocks_unhealthy_run_and_keeps_its_record(tmp_path):
     node.db.close()
 
 
+def _preflight_executor(peers, nodes):
+    executor = nodes["executor"]
+    executor.peers = peers
+    executor.preflight = True
+    return executor
+
+
+def test_preflight_attaches_health_to_a_run_sent_without_one(nodes):
+    peers, nodes, _ = nodes
+    executor = _preflight_executor(peers, nodes)
+    executor.receive(envelope("direct", "executor", {"trace": []}))
+    executor.tick()
+    [row] = executor.results()
+    assert row["state"] == "done"
+    assert row["payload"]["health"]["healthy"] is True
+    assert statuses(row["payload"]["health"])[("reference_sane", "monitor")] == "passed"
+
+
+def test_preflight_blocks_a_run_sent_without_health_when_a_node_is_down(nodes):
+    peers, nodes, servers = nodes
+    executor = _preflight_executor(peers, nodes)
+    servers["monitor"].shutdown()
+    servers["monitor"].server_close()
+    executor.receive(envelope("direct", "executor", {"action": "read_pin", "arguments": {"pin": 3}}))
+    executor.tick()
+    [row] = executor.results()
+    assert row["state"] == "blocked"
+    assert STATION_TAG in row["error"] and "node_up (monitor)" in row["error"]
+    assert row["payload"]["health"]["healthy"] is False
+    assert executor.station.hardware.executed_commands == []
+
+
+def test_preflight_keeps_a_health_result_already_attached(nodes):
+    peers, nodes, _ = nodes
+    executor = _preflight_executor(peers, nodes)
+    executor.receive(envelope("sent", "executor", {"health": UNHEALTHY}))
+    executor.tick()
+    [row] = executor.results()
+    assert row["state"] == "blocked" and row["payload"]["health"] == UNHEALTHY
+
+
+def test_preflight_needs_an_executor_with_every_peer(tmp_path):
+    full = {role: f"http://{role}" for role in ROLES}
+    assert Node("executor", str(tmp_path / "a.sqlite3"), full, preflight=True).preflight is True
+    assert Node("executor", str(tmp_path / "b.sqlite3"), {}, preflight=True).preflight is False
+    assert Node("monitor", str(tmp_path / "c.sqlite3"), full, preflight=True).preflight is False
+
+
 def test_executor_blocks_malformed_health():
     db = sqlite3.connect(":memory:")
     with pytest.raises(Exception, match="Run blocked"):
@@ -259,6 +307,16 @@ def test_run_without_health_is_untagged(tmp_path):
 def test_health_flag_must_match_its_checks(tmp_path):
     with pytest.raises(RunError, match="healthy is true but a check failed"):
         load_run(write_run(tmp_path, GOOD, {**UNHEALTHY, "healthy": True}), PRESETS)
+
+
+def test_failure_report_states_tag_and_lists_health_checks(tmp_path, capsys):
+    path = write_run(tmp_path, GOOD, health=UNHEALTHY)
+    assert main(["report", str(path), "--presets", str(PRESETS)]) == 0
+    text = capsys.readouterr().out
+    assert "| Failure tag | station/setup: the station failed its health check before the run" in text
+    assert "**UNHEALTHY**, checked at 2026-11-03T10:00:00Z." in text
+    assert "| node_up | monitor | failed | not reachable |" in text
+    assert "[{" not in text  # no raw Python list dumped into the report
 
 
 def test_record_verdict_keeps_health(tmp_path):
