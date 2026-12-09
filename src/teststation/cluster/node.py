@@ -21,7 +21,7 @@ from ..safety.mock_hardware import MockHardware
 
 
 class Node:
-    def __init__(self, role, database, peers, limits=None, hardware=None, forward=True, preflight=False):
+    def __init__(self, role, database, peers, limits=None, hardware=None, forward=True, approval=None, preflight=False):
         self.role, self.peers = role, peers
         # Dashboard approval of tier 3 actions; only the executor holds
         # them (approve.py).
@@ -414,8 +414,13 @@ def main(argv=None):
     config = json.loads(Path(args.config).read_text())
     endpoint = config[args.role]
     peers = cluster_endpoints(config)
+    # A limits file set for this role in cluster.json (e.g. by the cluster
+    # designer) is relative to cluster.json's folder; --limits overrides it.
+    limits = args.limits
+    if limits is None and endpoint.get("limits"):
+        limits = Path(args.config).parent / endpoint["limits"]
     node = Node(args.role, str(Path(args.data_dir) / (args.role + ".sqlite3")), peers,
-                load_limits(args.limits) if args.limits else None, preflight=args.preflight)
+                load_limits(limits) if limits else None, preflight=args.preflight)
     server = ThreadingHTTPServer((endpoint.get("bind", endpoint["host"]), endpoint["port"]), handler_for(node))
     server.daemon_threads = True
     worker = threading.Thread(target=node.work, daemon=True)

@@ -74,10 +74,13 @@ src/teststation/
 ├── loader.py schema.py      preset format and validator
 ├── runs.py verdict.py       run files and pass/fail verdicts
 ├── report.py                developer-ready failure reports (Markdown)
+├── rundetail.py             everything the run detail page shows for one run
 ├── summary.py gemini.py     plain-language summary across runs for a lead
 ├── audit.py                 append-only audit log of actions and approvals
 ├── server.py                Flask API, and serves the built web app
 ├── dashboard.py             dashboard summary for the web app
+├── designer.py              cluster designer: saves layouts to config/
+├── faults.py                simulated reading faults (fault_catalog.json)
 ├── communication_web.py     web API for the networked batch coordinator
 ├── cluster/                 UNO Q node roles, message contract, action tiers,
 │                            health check, classifier, retries, batch stations
@@ -89,9 +92,13 @@ src/teststation/
 frontend/                    React web app (builds into src/teststation/web/)
 config/
 ├── cluster.json             which host and port runs each node role
+├── designer.json            cluster designer layout
+├── mesh.json                peers for the distributed (mesh) workflows
+├── communication-demo/      sample cluster config for the communication demo
 ├── network.json             batch coordinator's station addresses
 ├── parallel/                lightweight parallel runner configs
 └── stations/station_N.json  safety limits for each station
+start.py                     sets up and starts the real boards from a laptop
 presets/                     test presets (YAML)
 runs/                        example run files (YAML)
 tests/                       tests for every part
@@ -105,7 +112,7 @@ from the repository root.
 
 ## Commands
 
-For simulated reading faults and the testing-plan catalog, see [FAULTS.md](FAULTS.md).
+For simulated reading faults and the testing-plan catalog, see [docs/faults.md](docs/faults.md).
 
 `python start.py` manages the physical boards from your laptop. Both workflows
 use the replicated runtime. The lower-level commands remain for debugging;

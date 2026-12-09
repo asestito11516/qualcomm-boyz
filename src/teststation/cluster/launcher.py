@@ -44,6 +44,10 @@ class LocalCluster:
                 reserved.append(listener)
                 if os.name == "nt":
                     listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+                else:
+                    # As the servers themselves do (allow_reuse_address), so a
+                    # port left in TIME_WAIT by the last run is not "in use".
+                    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                 try:
                     listener.bind((host, port))
                     listener.listen()
