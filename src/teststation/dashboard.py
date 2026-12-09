@@ -195,7 +195,7 @@ def recent_verdicts(runs, run_files, n=DEFAULT_VERDICTS):
             "time": run.get("started_at") or verdict.get("evaluated_at"),
             "result": verdict["result"], "tag": verdict.get("tag"),
             "detail": f"{entry['preset_name']}" + (f": {', '.join(failed)} failed" if failed else ""),
-            "link": f"/runs/{entry['file']}",
+            "link": f"/runs/{entry['file']}/detail",
         })
     verdicts.sort(key=lambda v: _when(v["time"]), reverse=True)
     return verdicts[:n]

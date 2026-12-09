@@ -1,4 +1,4 @@
-"""Presentation-only adapter for the existing coordinator HTTP API.
+"""Presentation adapter for the station coordinator and four-role demo.
 
 Protocol validation, batch admission, execution, liveness, and run logging stay
 in the unchanged cluster services. The browser uses same-origin Flask routes
@@ -6,14 +6,18 @@ so a coordinator on another UNO Q does not require CORS changes.
 """
 from datetime import datetime, timezone
 from functools import wraps
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 import json
 from urllib.error import HTTPError
 from urllib.parse import quote, urlsplit
 import uuid
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, current_app, jsonify, request
 
-from .cluster.protocol import batch, request as network_request
+from .cluster.contract import ROLES
+from .cluster.console import ConsoleError
+from .cluster.protocol import batch, cluster_endpoints, request as network_request, station_request
 
 communication = Blueprint("communication", __name__, url_prefix="/api/communication")
 
@@ -23,6 +27,8 @@ def now():
 
 
 def coordinator_url(body=None):
+    if current_app.config.get("MESH_MEMBERS"):
+        return request.host_url.rstrip("/") + "/_mesh"
     value = request.args.get("coordinator") if body is None else body.get("coordinator")
     if not isinstance(value, str):
         raise ValueError("Enter the coordinator URL, for example http://station-1.local:9200.")
@@ -41,11 +47,30 @@ def json_body():
     return body
 
 
+def coordinator_request(url, path, message=None, timeout=5):
+    members = current_app.config.get("MESH_MEMBERS")
+    if members:
+        from .cluster.mesh import mesh_request
+        if path == "/health":
+            mesh_request(members, "/cluster", timeout=timeout)
+            return {"status": "ready", "version": 1}
+        return mesh_request(members, path, message, timeout=timeout)
+    return network_request(url + path, message, timeout=timeout)
+
+
+@communication.get("/connection")
+def connection():
+    managed = bool(current_app.config.get("MESH_MEMBERS"))
+    return jsonify(managed=managed, coordinator=coordinator_url() if managed else None)
+
+
 def api_errors(function):
     @wraps(function)
     def wrapped(*args, **kwargs):
         try:
             return function(*args, **kwargs)
+        except ConsoleError as exc:
+            return jsonify(error=str(exc)), exc.status
         except HTTPError as exc:
             with exc:
                 detail = exc.read(4096).decode("utf-8", errors="replace")
@@ -58,14 +83,42 @@ def api_errors(function):
     return wrapped
 
 
+@communication.get("/distributed")
+@api_errors
+def distributed_status():
+    console = current_app.extensions.get("cluster_console")
+    return jsonify(console.snapshot() if console else {"enabled": False})
+
+
+@communication.post("/distributed/roles")
+@api_errors
+def distributed_assign():
+    console = current_app.extensions.get("cluster_console")
+    if console is None:
+        raise ConsoleError("Start the distributed peer launcher to assign roles", 400)
+    return jsonify(console.assign(json_body()))
+
+
+@communication.post("/distributed/failover")
+@api_errors
+def distributed_failover():
+    console = current_app.extensions.get("cluster_console")
+    if console is None:
+        raise ConsoleError("Start the distributed peer launcher to test failover", 400)
+    node = json_body().get("node_id")
+    if not isinstance(node, str):
+        raise ConsoleError("Choose a peer to test", 400)
+    return jsonify(console.start_failover(node)), 202
+
+
 @communication.get("/stations")
 @api_errors
 def stations():
     url = coordinator_url()
-    health = network_request(url + "/health", timeout=4)
+    health = coordinator_request(url, "/health", timeout=4)
     if not isinstance(health, dict) or health.get("status") != "ready" or health.get("version") != 1:
         raise ValueError("The address did not return a ready v1 coordinator.")
-    discovered = network_request(url + "/stations", timeout=5)
+    discovered = coordinator_request(url, "/stations", timeout=5)
     if not isinstance(discovered, list) or any(
         not isinstance(row, dict) or not isinstance(row.get("station_id"), str)
         or row.get("status") not in ("ready", "unreachable") or not isinstance(row.get("url"), str)
@@ -89,7 +142,7 @@ def submit_batch():
     action = "simulate_dut" if scenario == "success" else "no_such_action"
     message = batch(run_id, "*", [{"action": action}])
     submitted_at = now()
-    snapshot = network_request(url + "/batches", message, timeout=5)
+    snapshot = coordinator_request(url, "/batches", message, timeout=5)
     return jsonify(coordinator=url, scenario=scenario, submitted_at=submitted_at, request=message, run=snapshot), 202
 
 
@@ -97,7 +150,7 @@ def submit_batch():
 @api_errors
 def run_status(run_id):
     url = coordinator_url()
-    return jsonify(network_request(url + "/runs/" + quote(run_id, safe=""), timeout=5))
+    return jsonify(coordinator_request(url, "/runs/" + quote(run_id, safe=""), timeout=5))
 
 
 @communication.post("/rejection-check")
@@ -106,7 +159,7 @@ def rejection_check():
     url = coordinator_url(json_body())
     sent = {"broken": True}
     try:
-        response = network_request(url + "/messages", sent, timeout=5)
+        response = coordinator_request(url, "/messages", sent, timeout=5)
     except HTTPError as exc:
         with exc:
             raw = exc.read(4096).decode("utf-8", errors="replace")
@@ -118,3 +171,48 @@ def rejection_check():
             return jsonify(error=f"Expected HTTP 400; coordinator returned HTTP {exc.code}.", response=response), 502
         return jsonify(rejected=True, http_status=400, checked_at=now(), sent=sent, response=response)
     return jsonify(rejected=False, http_status=200, checked_at=now(), sent=sent, response=response)
+
+
+@communication.get("/pipeline/<run_id>")
+def pipeline(run_id):
+    path = Path(current_app.config["COMMUNICATION_CLUSTER_CONFIG"])
+    try:
+        members = current_app.config.get("MESH_MEMBERS")
+        if members:
+            from .cluster.mesh import mesh_request
+            rows = mesh_request(members, "/results?run_id=" + quote(run_id, safe=""), timeout=5)
+            console = current_app.extensions.get("cluster_console")
+            roles = []
+            for role in ROLES:
+                matches = [r for r in rows if r["role"] == role]
+                result = matches[-1] if matches else None
+                roles.append({"role": role, "online": True, "result": result, "deliveries": [],
+                              "node_label": console.label(result["node_id"]) if result and console else None})
+            reporter = roles[-1]["result"]
+            verified = bool(reporter and reporter["state"] == "done"
+                            and reporter["payload"].get("trace") == list(ROLES))
+            return jsonify(run_id=run_id, mode="distributed", roles=roles, verified=verified)
+        endpoints = (cluster_endpoints({"mesh": members}) if members else
+                     cluster_endpoints(json.loads(path.read_text(encoding="utf-8"))) if path.is_file() else {})
+    except (OSError, ValueError, KeyError) as exc:
+        return jsonify(error=f"Could not read the communication cluster: {exc}"), 502 if members else 500
+
+    def inspect(role):
+        urls = endpoints.get(role)
+        status = {"role": role, "online": False, "result": None, "deliveries": []}
+        if not urls:
+            return {**status, "error": "Role missing from cluster.json"}
+        try:
+            query = "?run_id=" + quote(run_id, safe="")
+            _, rows = station_request(urls, "/results" + query, timeout=1)
+            _, deliveries = station_request(urls, "/deliveries" + query, timeout=1)
+        except HTTPError as exc:
+            with exc:
+                return {**status, "error": f"Node returned HTTP {exc.code}. Restart it with the current code."}
+        except (OSError, ValueError) as exc:
+            return {**status, "error": str(exc)}
+        result = next((row for row in rows if row["run_id"] == run_id), None)
+        return {**status, "online": True, "result": result, "deliveries": deliveries}
+
+    with ThreadPoolExecutor(max_workers=len(ROLES)) as pool:
+        return jsonify(run_id=run_id, roles=list(pool.map(inspect, ROLES)))

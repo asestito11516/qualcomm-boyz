@@ -51,10 +51,17 @@ function RunDetail({ entry, onEvaluated }) {
   };
 
   const name = entry.file.replace(/\.yaml$/, "");
-  const button = entry.valid && (!entry.stored || entry.stale) && (
+  const store = entry.valid && (!entry.stored || entry.stale) && (
     <button type="button" className="button primary" disabled={busy} onClick={evaluate}>
       <Icon name="check" size={16} />{busy ? "Storing…" : "Store verdict"}
     </button>
+  );
+  // The full single-run view: timeline, chart, raw log and triage.
+  const button = entry.valid && (
+    <>
+      <Link to={`/runs/${entry.file}/detail`} className="button"><Icon name="activity" size={16} />Run detail</Link>
+      {store}
+    </>
   );
 
   if (!entry.valid) {

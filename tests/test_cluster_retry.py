@@ -1,6 +1,4 @@
 """Exercise the retry policy through the same inbox/outbox path as the cluster."""
-import io
-import json
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -26,13 +24,13 @@ def cluster(tmp_path, monkeypatch):
 
     nodes = {role: open_node(role) for role in ROLES}
 
-    def deliver(request, timeout):
-        message = json.loads(request.data)
+    def deliver(endpoints, path, message, timeout):
+        assert path == "/messages"
         ack = nodes[message["target"]].receive(message)
         assert nodes[message["target"]].receive(message)["duplicate"]
-        return io.BytesIO(json.dumps(ack).encode())
+        return endpoints, ack
 
-    monkeypatch.setattr(node_module.urllib.request, "urlopen", deliver)
+    monkeypatch.setattr(node_module, "station_request", deliver)
 
     def cycle():
         for role in ROLES:
@@ -74,6 +72,10 @@ def test_retry_backoff_survives_restart_and_station_cap_escalates(cluster):
     assert report["triage"]["classification"] == "intermittent"
     assert report["retry"]["attempt"] == 3
     assert report["report"]["retry_escalated"]
+    assert report["report"]["retry_classification"] == "persistent"
+    assert [(item["attempt"], item["result"]) for item in report["report"]["retry_history"]] == [
+        (1, "fail"), (2, "fail"), (3, "fail"),
+    ]
     assert "Operator review needed after 3 attempts" in report["report"]["summary"]
     audit = nodes["executor"].audit("glitch")
     assert [row["outcome"] for row in audit if row["action"] == "retry"] == [
@@ -98,9 +100,43 @@ def test_recovered_run_reports_pass_once(cluster, monkeypatch):
     report, = nodes["reasoner_reporter"].results()
     assert report["payload"]["triage"]["result"] == "pass"
     assert report["payload"]["retry"]["attempt"] == 2
+    retry_report = report["payload"]["report"]
+    assert retry_report["retry_classification"] == "intermittent"
+    assert [(item["attempt"], item["result"]) for item in retry_report["retry_history"]] == [
+        (1, "fail"), (2, "pass"),
+    ]
     dashboard = build_dashboard([], {role: node.results() for role, node in nodes.items()}, {"healthy": True}, [])
     assert dashboard["latest"]["verdict"]["result"] == "passed"
     assert dashboard["attention"] == []
+
+
+@pytest.mark.parametrize(("faults", "threshold", "expected"), [
+    (["intermittent", "intermittent", "intermittent"], 3, "persistent"),
+    (["intermittent", "intermittent", "intermittent"], 4, "undetermined"),
+    (["intermittent", "changed_glitch", "intermittent"], 2, "undetermined"),
+    (["intermittent", "out_of_range"], 2, "undetermined"),
+])
+def test_fault_injection_classifies_consecutive_matching_failures(cluster, monkeypatch, faults, threshold, expected):
+    nodes, clock, cycle, restart = cluster
+    limits = nodes["executor"].station.validator.limits
+    restart(replace(limits, persistent_failure_threshold=threshold))
+    monkeypatch.setitem(roles.SIMULATED_SAMPLES, "changed_glitch", [4.4, 4.4, 3.3, 3.3, 4.4])
+    measure = roles.simulated_reference_measurement
+    monkeypatch.setattr(roles, "simulated_reference_measurement", lambda payload: measure(
+        {"simulated_fault": faults[payload["retry"]["attempt"] - 1]}))
+    nodes["executor"].receive(envelope("injected", "executor", {}))
+    cycle()
+    for delay in (1, 2):
+        cycle()
+        clock.now += delay
+        cycle()
+    cycle()
+
+    report, = nodes["reasoner_reporter"].results()
+    evidence = report["payload"]["report"]
+    assert evidence["retry_classification"] == expected
+    assert evidence["persistent_failure_threshold"] == threshold
+    assert [item["result"] for item in evidence["retry_history"]] == ["fail"] * len(faults)
 
 
 @pytest.mark.parametrize("fault", ["none", "out_of_range", "bad_probe", "no_signal"])
@@ -167,3 +203,8 @@ def test_retry_safety_and_interruption_escalate(cluster, monkeypatch, stop):
     audit = nodes["executor"].audit("blocked")
     assert sum(row["action"] == "retry" for row in audit) == (stop == "interrupted")
     assert nodes["executor"].station.hardware.executed_commands == []
+    history = report["payload"]["report"]["retry_history"]
+    assert [item["result"] for item in history] == (
+        ["fail", "error"] if stop == "interrupted" else ["fail"]
+    )
+    assert report["payload"]["report"]["retry_classification"] == "undetermined"

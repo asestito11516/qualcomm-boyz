@@ -3,12 +3,15 @@ import json
 import math
 import os
 import threading
+import time
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import urllib.request
+from urllib.error import HTTPError
+from urllib.parse import quote, urlsplit
 
-from .contract import MAX_MESSAGE_BYTES, envelope, validate
+from .contract import MAX_MESSAGE_BYTES, ROLES, envelope, next_message_id, validate
 
 
 def positive(value):
@@ -54,6 +57,108 @@ def request(url, message=None, timeout=2):
             return decode(raw)
         except (RecursionError, UnicodeError) as exc:
             raise ValueError("invalid JSON response") from exc
+
+
+def station_endpoints(stations):
+    """Normalize one or more ordered HTTP addresses per station ID."""
+    if not isinstance(stations, dict):
+        raise ValueError("stations must map station IDs to HTTP addresses")
+    endpoints = {}
+    for sid, addresses in stations.items():
+        identifier(sid)
+        if isinstance(addresses, str):
+            addresses = [addresses]
+        if not isinstance(addresses, list) or not addresses:
+            raise ValueError("each station must have at least one address")
+        for address in addresses:
+            if not isinstance(address, str):
+                raise ValueError("station endpoints must be http://host:port")
+            url = urlsplit(address)
+            if (url.scheme != "http" or not url.hostname or url.username is not None
+                    or url.query or url.fragment or url.path not in ("", "/") or url.port == 0):
+                raise ValueError("station endpoints must be http://host:port")
+        endpoints[sid] = tuple(dict.fromkeys(address.rstrip("/") for address in addresses))
+    return endpoints
+
+
+class MeshRoleEndpoints(tuple):
+    """Role view over a complete peer list; addresses survive role movement."""
+    def __new__(cls, members, role):
+        normalized = station_endpoints(members)
+        value = super().__new__(cls, [url + "/role/" + role for urls in normalized.values() for url in urls])
+        value.members, value.role = members, role
+        return value
+
+
+def cluster_endpoints(config):
+    if "mesh" in config:
+        return {role: MeshRoleEndpoints(config["mesh"], role) for role in ROLES}
+    addresses = {}
+    for role in ROLES:
+        if role not in config:
+            continue
+        settings = config[role]
+        alternates = settings.get("alternate_hosts", [])
+        if not isinstance(alternates, list):
+            raise ValueError(f"{role} alternate_hosts must be a list of hostnames or IPv4 addresses")
+        hosts = [settings["host"], *alternates]
+        if any(not isinstance(host, str) or not host or any(c in host for c in "/:@?#")
+               or any(c.isspace() for c in host) for host in hosts):
+            raise ValueError(f"{role} requires hostnames or IPv4 addresses")
+        addresses[role] = [f"http://{host}:{settings['port']}" for host in hosts]
+    return station_endpoints(addresses)
+
+
+def station_request(endpoints, path, message=None, timeout=2):
+    """Try alternate interfaces on transport failure within a shared time budget."""
+    if isinstance(endpoints, MeshRoleEndpoints):
+        from .mesh import mesh_request
+        # A role view performs a quorum read and may proxy through another peer;
+        # the legacy one-hop health timeout is too short during active batches.
+        answer = mesh_request(endpoints.members, "/role/" + endpoints.role + path, message, max(3, timeout))
+        return endpoints[0], answer
+    if isinstance(endpoints, str):
+        endpoints = (endpoints,)
+    deadline = time.monotonic() + timeout
+    for index, endpoint in enumerate(endpoints):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("station request timed out")
+        try:
+            reply = request(endpoint + path, message, remaining / (len(endpoints) - index))
+            return endpoint, reply
+        except HTTPError:
+            raise  # An HTTP rejection is a protocol outcome, not a link failure.
+        except OSError:
+            if index == len(endpoints) - 1:
+                raise
+
+
+def result_path(run_id):
+    return "/result?run_id=" + quote(run_id, safe="")
+
+
+def check_pending(message, run_id, station_id):
+    if message.get("pending") is not True or message != {
+            "pending": True, "run_id": run_id, "station_id": station_id}:
+        raise ValueError("invalid pending response identity")
+
+
+def check_result(payload):
+    results = payload.get("results")
+    if (set(payload) != {"kind", "station_id", "batch_message_id", "status", "results"}
+            or not isinstance(results, list) or not 1 <= len(results) <= 16):
+        raise ValueError("invalid result fields")
+    batch_id = identifier(payload["batch_message_id"])
+    for index, row in enumerate(results):
+        if (not isinstance(row, dict) or row.get("state") not in ("done", "error")
+                or row.get("message_id") != next_message_id(batch_id, str(index))
+                or (row["state"] == "done" and not isinstance(row.get("payload"), dict))
+                or (row["state"] == "error" and not isinstance(row.get("error"), str))):
+            raise ValueError("invalid command result")
+    status = "failed" if any(row["state"] == "error" for row in results) else "passed"
+    if status != payload["status"]:
+        raise ValueError("result status disagrees with command results")
 
 
 def batch(run_id, station_id, commands, message_id=None):

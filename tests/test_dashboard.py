@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from teststation.cluster.contract import ROLES, envelope
+from teststation.cluster.protocol import cluster_endpoints
 from teststation.cluster.node import Node, handler_for
 from teststation.dashboard import build_dashboard, follow_runs, message_chain, recent_verdicts
 from teststation.safety import load_limits
@@ -135,9 +136,10 @@ def client(tmp_path):
         server = ThreadingHTTPServer(("127.0.0.1", 0), handler_for(nodes[role]))
         threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True).start()
         servers.append(server)
-    config = {role: {"host": "127.0.0.1", "port": s.server_address[1]} for role, s in zip(ROLES, servers)}
+    config = {role: {"host": "127.0.0.2", "alternate_hosts": ["127.0.0.1"], "port": s.server_port}
+              for role, s in zip(ROLES, servers)}
     (tmp_path / "config" / "cluster.json").write_text(json.dumps(config))
-    peers = {role: f"http://127.0.0.1:{s.server_address[1]}" for role, s in zip(ROLES, servers)}
+    peers = cluster_endpoints(config)
     for node in nodes.values():
         node.peers = peers
     yield create_app(ROOT / "presets", tmp_path / "runs", tmp_path / "config").test_client(), nodes
