@@ -5,9 +5,10 @@ teststation". It only reads the command and hands off to the module that
 does the work; it holds no logic of its own.
 
     python -m teststation validate [FILES OR FOLDERS...]
-    python -m teststation evaluate [FILES OR FOLDERS...] [--presets DIR]
+    python -m teststation evaluate [FILES OR FOLDERS...] [--presets DIR] [--summary FILE]
     python -m teststation report RUN_FILE [--presets DIR] [--output FILE]
     python -m teststation review RUN_FILE --by NAME [--presets DIR]
+    python -m teststation summary [RUN_FILES...] [--runs DIR] [--presets DIR] [--output FILE] [--json] [--no-ai] [--link-base URL]
     python -m teststation serve [--presets DIR] [--runs DIR] [--config DIR] [--host HOST] [--port PORT]
     python -m teststation node --role ROLE [--config FILE] [--data-dir DIR] [--limits FILE]
     python -m teststation cluster-demo
@@ -20,12 +21,14 @@ does the work; it holds no logic of its own.
 
 import argparse
 import importlib
+import json
 import sys
 from pathlib import Path
 
 from .loader import PresetError, load_preset
 from .report import build_report
 from .runs import RunError, load_run, mark_reviewed, record_verdict
+from .summary import build_run_summary, build_summary, to_markdown
 
 
 #####################################################
@@ -125,7 +128,63 @@ def _evaluate(args):
             if step.get("note") and step["status"] == "failed":
                 line += f" ({step['note']})"
             print(f"  {step['step']} ({step['measure']}): {line}")
+    # The batch is done; write the lead's summary straight away.
+    if args.summary is not None:
+        # Covers every run in the batch's folder, not only this batch.
+        _write_summary(build_summary(files[0].parent, args.presets), args.summary, json_out=False, link_base=None)
     return 1 if bad else 0
+
+
+#####################################################
+# Writes a summary to a file, or prints it when path is None.
+#
+# In:  summary   - from summary.build_summary
+#      path      - the file to write, or None
+#      json_out  - write JSON instead of Markdown
+#      link_base - the web app's address for links, or None
+#
+#####################################################
+def _write_summary(summary, path, json_out, link_base):
+    text = json.dumps(summary, indent=2) + "\n" if json_out else to_markdown(summary, link_base)
+    if path is None:
+        print(text, end="")
+    else:
+        path.write_text(text, encoding="utf-8")
+        print(f"summary ({summary['readiness']['label']}, {summary['generation_seconds']} s) written to {path}")
+
+
+#####################################################
+# Handles the "summary" command: a plain-language summary across every
+# run, for an engineering lead (summary.py).
+#
+# In:  args - the parsed command line
+# Out: the exit code: 0 when ready, 1 otherwise, so a script can gate on it
+#
+#####################################################
+def _summary(args):
+    # Run files named: one plain-language summary per run instead.
+    if args.files:
+        results, bad = [], 0
+        for path in args.files:
+            try:
+                run, preset = load_run(path, args.presets)
+            except RunError as e:
+                print(e, file=sys.stderr)
+                bad += 1
+                continue
+            results.append(build_run_summary(path.name, run, preset, use_ai=not args.no_ai))
+        if args.json:
+            text = json.dumps(results, indent=2) + "\n"
+        else:
+            text = "".join(f"## {r['file']}\n\n{r['narrative']}\n\n" for r in results)
+        if args.output is None:
+            print(text, end="")
+        else:
+            args.output.write_text(text, encoding="utf-8")
+        return 1 if bad else 0
+    summary = build_summary(args.runs, args.presets, use_ai=not args.no_ai)
+    _write_summary(summary, args.output, args.json, args.link_base)
+    return 0 if summary["readiness"]["level"] == "ready" else 1
 
 
 #####################################################
@@ -206,7 +265,7 @@ DELEGATED = {
     "node": ("cluster.node", "run one UNO Q node role"),
     "cluster-demo": ("cluster.demo", "launch four local nodes and check delivery and restarts"),
     "health": ("cluster.health", "check the station is healthy enough to start a run"),
-    "approve": ("cluster.approve", "operator approval of a tier 3 action (local shell only)"),
+    "approve": ("cluster.approve", "operator approval of a tier 3 action from a local shell"),
     "audit": ("audit", "export the audit log of agent actions and approvals as CSV"),
     "safety-demo": ("safety.demo", "interactive station safety limits demo"),
     "capture": ("capture.__main__", "dump raw node output or show ingestion errors"),
@@ -252,6 +311,8 @@ def main(argv=None):
         "paths", nargs="*", type=Path, help="files or directories (default: runs/)"
     )
     evaluate.add_argument("--presets", type=Path, default=Path("presets"))
+    evaluate.add_argument("--summary", type=Path, metavar="FILE",
+                          help="after the batch, write the lead's summary (Markdown) here")
     evaluate.set_defaults(func=_evaluate)
 
     report = sub.add_parser("report", help="write a run's failure report as Markdown")
@@ -265,6 +326,18 @@ def main(argv=None):
     review.add_argument("--by", required=True, help="the reviewer's name")
     review.add_argument("--presets", type=Path, default=Path("presets"))
     review.set_defaults(func=_review)
+
+    summary = sub.add_parser("summary", help="plain-language summary across every run, for a lead")
+    summary.add_argument("files", nargs="*", type=Path, metavar="RUN_FILE",
+                         help="summarise these runs one by one instead of all runs together")
+    summary.add_argument("--runs", type=Path, default=Path("runs"))
+    summary.add_argument("--presets", type=Path, default=Path("presets"))
+    summary.add_argument("--output", "-o", type=Path, help="file to write (default: print it)")
+    summary.add_argument("--json", action="store_true", help="write JSON instead of Markdown")
+    summary.add_argument("--no-ai", action="store_true", help="do not call Gemini even if GCP_API_KEY is set")
+    summary.add_argument("--link-base", metavar="URL",
+                         help="web app address for links, e.g. http://lab-pc:8000 (default: link run files)")
+    summary.set_defaults(func=_summary)
 
     serve = sub.add_parser("serve", help="run the web app (presets, runs, stations, cluster)")
     serve.add_argument("--presets", type=Path, default=Path("presets"))

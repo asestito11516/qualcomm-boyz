@@ -2,10 +2,11 @@
 // a form to send a run to the executor, and what each node has processed.
 // A run is only sent when the station passes its health check; otherwise
 // it is blocked with the reason, tagged station/setup. Tier 3 actions are shown
-// waiting for approval with the shell command to approve them; the
-// browser cannot approve anything (see docs/cluster.md). The audit log at
+// waiting for approval; approve them on the Dashboard or with the shell
+// command (see docs/cluster.md). The audit log at
 // the bottom shows who did what in each run, and who approved it.
 import { useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 
 import { api } from "../api.js";
 import {
@@ -342,9 +343,10 @@ function ResultRow({ role, row, open, onToggle }) {
         <tr className="subrow">
           <td colSpan={4}>
             <p className="small">
-              Approve only from a trusted local shell on the executor's machine. The command shows the
-              stored request and asks you to type APPROVE. Replace YOUR_NAME with your name; it is
-              recorded as the approver in the audit log:
+              Approve it on the <Link to="/dashboard">Dashboard</Link>, or
+              from a trusted local shell on the executor's machine. The command shows the stored request and
+              asks you to type APPROVE. Replace YOUR_NAME with your name; it is recorded as the approver in
+              the audit log:
             </p>
             <CommandLine
               command={`teststation approve data/nodes/executor.sqlite3 ${row.message_id} --by YOUR_NAME`} />

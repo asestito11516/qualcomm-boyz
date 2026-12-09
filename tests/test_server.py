@@ -346,11 +346,11 @@ def test_audit_cannot_be_written_from_the_browser(client, executor):
         assert response.status_code in (404, 405)
 
 
-def test_no_approval_address(client, executor):
-    # Tier 3 approvals happen only in a local shell (teststation approve).
-    for method in ("post", "put"):
-        response = getattr(client, method)("/api/cluster/approve", json={"message_id": "x"})
-        assert response.status_code in (404, 405)
+def test_dashboard_approval_of_unknown_message_is_refused(client, executor):
+    # The Approve button itself is tested in test_dashboard_approval.py.
+    response = client.post("/api/cluster/approvals/x", json={"request_sha256": "0" * 64})
+    assert response.status_code == 409
+    assert response.get_json()["error"] == "message is not awaiting approval"
 
 
 # The React app
