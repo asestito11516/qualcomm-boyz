@@ -37,7 +37,7 @@ where = ["src"]
 # (action tiers, run states, message schema) would be left out of an
 # installed copy.
 [tool.setuptools.package-data]
-teststation = ["web/*", "web/assets/*", "cluster/*.json", "run_state/*.json"]
+teststation = ["fault_catalog.json", "web/*", "web/assets/*", "cluster/*.json", "run_state/*.json"]
 
 # Lets "python -m pytest" find the tests without being told where they are.
 [tool.pytest.ini_options]
