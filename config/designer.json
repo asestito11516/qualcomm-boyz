@@ -1,0 +1,112 @@
+{
+  "nodes": [
+    {
+      "limits": "",
+      "config": "{}",
+      "host": "127.0.0.1",
+      "id": "executor",
+      "impl": {
+        "kind": "builtin",
+        "role": "executor"
+      },
+      "inputs": [
+        {
+          "id": "in-2ac93h",
+          "name": "run"
+        }
+      ],
+      "job": "Run the test on the DUT",
+      "name": "Executor",
+      "notes": "",
+      "port": "8711",
+      "type": "executor",
+      "x": 220,
+      "y": 380
+    },
+    {
+      "limits": "",
+      "config": "{}",
+      "host": "127.0.0.1",
+      "id": "monitor",
+      "impl": {
+        "kind": "builtin",
+        "role": "monitor"
+      },
+      "inputs": [
+        {
+          "id": "in-v59cr2",
+          "name": "in1"
+        }
+      ],
+      "job": "Measure the reference",
+      "name": "Monitor",
+      "notes": "",
+      "port": "8712",
+      "type": "monitor",
+      "x": 100,
+      "y": 180
+    },
+    {
+      "limits": "",
+      "config": "{}",
+      "host": "127.0.0.1",
+      "id": "triage",
+      "impl": {
+        "kind": "builtin",
+        "role": "triage"
+      },
+      "inputs": [
+        {
+          "id": "in-4xv1yo",
+          "name": "readings"
+        }
+      ],
+      "job": "Classify the result",
+      "name": "Triage",
+      "notes": "",
+      "port": "8713",
+      "type": "triage",
+      "x": 420,
+      "y": 200
+    },
+    {
+      "limits": "",
+      "config": "{}",
+      "host": "127.0.0.1",
+      "id": "reasoner_reporter",
+      "impl": {
+        "kind": "builtin",
+        "role": "reasoner_reporter"
+      },
+      "inputs": [
+        {
+          "id": "in-uwxn35",
+          "name": "result"
+        }
+      ],
+      "job": "Write the report",
+      "name": "Reporter",
+      "notes": "",
+      "port": "8714",
+      "type": "reporter",
+      "x": 640,
+      "y": 100
+    }
+  ],
+  "edges": [
+    {
+      "from": "triage",
+      "id": "edge-wl8jwu",
+      "label": "",
+      "to": "reasoner_reporter",
+      "toPort": "in-uwxn35"
+    },
+    {
+      "id": "edge-t3thh6",
+      "from": "monitor",
+      "to": "executor",
+      "toPort": "in-2ac93h",
+      "label": ""
+    }
+  ]
+}
