@@ -129,7 +129,10 @@ def follow_runs(results):
                 run["state"] = "retry" if row.get("retry_of") else _ROLE_STATE[role]
             elif row["state"] == "awaiting_approval":
                 run["state"] = "await_approval"
-                run["detail"] = f"tier 3 action {first.get('action')} needs a local operator approval"
+                run["detail"] = f"tier 3 action {first.get('action')} needs an operator approval"
+                # Exactly what is being approved, for the approval card.
+                run["approval"] = {"message_id": row["message_id"], "request": row.get("request"),
+                                   "request_sha256": row.get("request_sha256")}
             elif row["state"] == "blocked":
                 run["state"], run["detail"] = "blocked", row.get("error") or ""
             else:
@@ -222,8 +225,11 @@ def build_dashboard(nodes, results, health, run_files, n=DEFAULT_VERDICTS):
         attention.append({
             "kind": "approval", "tone": "warn", "run_id": run["run_id"], "requested": run["action"],
             "text": f"Run {run['run_id']} is waiting for your approval to {run['action']}.",
-            "action": "Approve from a local shell on the executor's machine:",
-            "command": f"teststation approve {APPROVE_DB} {run['message_id']}",
+            "action": "Approve here, or from a shell on the executor's machine:",
+            "command": f"teststation approve {APPROVE_DB} {run['approval']['message_id']}",
+            "message_id": run["approval"]["message_id"],
+            "request": run["approval"]["request"],
+            "request_sha256": run["approval"]["request_sha256"],
         })
     if not health["healthy"]:
         attention.append({

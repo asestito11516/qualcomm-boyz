@@ -42,6 +42,13 @@ export const api = {
   evaluateAll: () => call("POST", "/api/runs/evaluate"),
   // An address, not a call: used as a link so the browser downloads the file.
   reportUrl: (file) => `/api/runs/${encodeURIComponent(file)}/report`,
+  // One run's plain-language summary, AI-written when Gemini is set up.
+  runSummary: (file) => call("GET", `/api/runs/${encodeURIComponent(file)}/summary`),
+
+  // Plain-language summary across every run, for a lead (summary.py).
+  summary: () => call("GET", "/api/summary"),
+  // An address, not a call: used as a link so the browser downloads it.
+  summaryMarkdownUrl: () => "/api/summary/markdown",
 
   stations: () => call("GET", "/api/stations"),
 
@@ -73,6 +80,10 @@ export const api = {
   classifierSuite: () => call("GET", "/api/cluster/classifier-suite"),
   runClassifierSuite: (cases) => call("POST", "/api/cluster/classifier-suite", { cases }),
   recordClassifierBaseline: () => call("POST", "/api/cluster/classifier-suite/baseline", {}),
+  // Approve a tier 3 action. request_sha256 binds the approval to the
+  // exact request shown on the dashboard.
+  approve: (messageId, requestSha256) =>
+    call("POST", `/api/cluster/approvals/${encodeURIComponent(messageId)}`, { request_sha256: requestSha256 }),
   nodeResults: (role) => call("GET", `/api/cluster/${encodeURIComponent(role)}/results`),
   submit: (action, args, runId, fault, stationFault) =>
     call("POST", "/api/cluster/submit", {

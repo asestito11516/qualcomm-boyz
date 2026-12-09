@@ -31,3 +31,8 @@ src/teststation/web/
 
 # macOS folder metadata.
 .DS_Store
+
+# Local cloud credentials (GCP key for the AI-written summary).
+.env
+.env.*
+!.env.gcp.example
