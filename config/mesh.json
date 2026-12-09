@@ -1,0 +1,27 @@
+{
+  "cluster_name": "qualcomm-lab",
+  "members": {
+    "uno_1": "http://127.0.0.1:9301",
+    "uno_2": "http://127.0.0.1:9302",
+    "uno_3": "http://127.0.0.1:9303",
+    "uno_4": "http://127.0.0.1:9304"
+  },
+  "roles": {
+    "executor": "uno_1",
+    "monitor": "uno_2",
+    "triage": "uno_3",
+    "reasoner_reporter": "uno_4"
+  },
+  "stations": {
+    "station_1": "uno_1",
+    "station_2": "uno_2",
+    "station_3": "uno_3",
+    "station_4": "uno_4"
+  },
+  "limits": {
+    "uno_1": "config/stations/station_1.json",
+    "uno_2": "config/stations/station_2.json",
+    "uno_3": "config/stations/station_3.json",
+    "uno_4": "config/stations/station_4.json"
+  }
+}

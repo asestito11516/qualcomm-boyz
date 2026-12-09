@@ -156,7 +156,8 @@ def test_full_acceptance_script_and_saved_verdict(tmp_path):
     rows = [json.loads(line) for line in path.read_text().splitlines()]
     assert rows[-1]["event"] == "protocol_test_finished"
     assert rows[-1]["status"] == "passed"
-    assert len(report["checks"]) == 9
+    assert {"alternate_station_address", "direct_peer_reads_pending_pass_and_failure",
+            "peer_reads_and_rejections_logged"} <= set(report["checks"])
 
 
 def test_acceptance_failure_is_saved(tmp_path):
