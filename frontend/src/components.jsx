@@ -14,6 +14,8 @@ const TONE = {
   // Audit log outcomes (src/teststation/audit.py).
   approved: "good", authorized: "info", approval_required: "warn",
   denied_bounds: "bad", denied_unknown: "bad",
+  // Long-duration run states (src/teststation/cluster/longrun.py).
+  running: "info", stopped: "warn",
 };
 
 export const toneOf = (status) => TONE[status] ?? "neutral";

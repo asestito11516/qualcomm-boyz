@@ -1,6 +1,6 @@
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { BrowserRouter, Link, NavLink, Route, Routes } from "react-router-dom";
+import { BrowserRouter, Link, Navigate, NavLink, Route, Routes } from "react-router-dom";
 
 import { api } from "./api.js";
 import { Empty, Icon } from "./components.jsx";
@@ -8,6 +8,7 @@ import Dashboard from "./pages/Dashboard.jsx";
 import Overview from "./pages/Overview.jsx";
 import Presets from "./pages/Presets.jsx";
 import PresetEditor from "./pages/PresetEditor.jsx";
+import RunDetail from "./pages/RunDetail.jsx";
 import Runs from "./pages/Runs.jsx";
 import Stations from "./pages/Stations.jsx";
 import Cluster from "./pages/Cluster.jsx";
@@ -132,9 +133,11 @@ createRoot(document.getElementById("root")).render(
           <Route path="/presets/:id/edit" element={<PresetEditor />} />
           <Route path="/runs" element={<Runs />} />
           <Route path="/runs/:file" element={<Runs />} />
+          <Route path="/runs/:file/detail" element={<RunDetail />} />
           <Route path="/cluster" element={<Cluster />} />
           <Route path="/designer" element={<Designer />} />
           <Route path="/stations" element={<Stations />} />
+          <Route path="/station-communication" element={<Navigate to="/cluster" replace />} />
           <Route path="*" element={<NotFound />} />
         </Routes>
       </Layout>

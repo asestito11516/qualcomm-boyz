@@ -16,6 +16,7 @@ import {
 import { formatTime } from "../format.js";
 import { useApi } from "../useApi.js";
 import ClassifierSuite from "./ClassifierSuite.jsx";
+import LongRuns from "./LongRuns.jsx";
 import StationCommunication from "./StationCommunication.jsx";
 
 // Actions other roles run on their own; a client cannot ask for them.
@@ -356,6 +357,24 @@ function ResultRow({ role, row, open, onToggle }) {
         <tr className="subrow">
           <td colSpan={4}>
             {role === "triage" && row.payload.triage?.scores && <TriageDetail triage={row.payload.triage} />}
+            {role === "reasoner_reporter" && row.payload.report?.retry_history?.length > 0 && (
+              <>
+                <h3>Retry history</h3>
+                <p className="small">Retry classification: {humanize(row.payload.report.retry_classification)}</p>
+                <ul className="small">
+                  {row.payload.report.retry_history.map((attempt) => (
+                    <li key={attempt.attempt}>
+                      Attempt {attempt.attempt}: {humanize(attempt.result)}
+                      {attempt.result === "fail" && ` · ${humanize(attempt.classification)}`}
+                      {attempt.reason && ` · ${attempt.reason}`}
+                      {attempt.reasons?.length > 0 && <ul>
+                        {attempt.reasons.map((reason, index) => <li key={index}>{reason}</li>)}
+                      </ul>}
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
             <h3>Station health before this run</h3>
             <HealthChecks health={row.payload.health} collapsible />
             <details>
@@ -456,6 +475,7 @@ function Pipeline() {
             )}
           </Card>
           <StationHealth />
+          <LongRuns />
           <div className="two-col">
             <Card icon="send" title="Send a run">
               <SubmitForm policy={policy.data?.policy} faults={policy.data?.simulated_faults}
@@ -479,8 +499,7 @@ export default function Cluster() {
   const [view, setView] = useState("communication");
   return (
     <>
-      <PageHeader title="Cluster" subtitle="Discover stations and exchange batches, or inspect the four-role agent pipeline."
-        actions={<Link to="/designer" className="button"><Icon name="edit" size={16} />Open designer</Link>} />
+      <PageHeader title="Cluster" subtitle="Assign roles, follow live work, and watch the cluster recover when a peer goes offline." />
       <div className="segmented wide" role="tablist" aria-label="Cluster view">
         <button type="button" role="tab" id="communication-tab" aria-controls="communication-panel"
           aria-selected={view === "communication"} className={`${view === "communication" ? "on" : ""}`}

@@ -182,6 +182,13 @@ def test_report_downloads_as_markdown(client):
     assert client.get("/api/runs/nope.yaml/report").status_code == 404
 
 
+def test_detail_address(client):
+    body = client.get("/api/runs/i2c_sensor_read_002.yaml/detail").get_json()
+    assert body["file"] == "i2c_sensor_read_002.yaml"
+    assert {"timeline", "chart", "logs", "triage"} <= body.keys()
+    assert client.get("/api/runs/nope.yaml/detail").status_code == 404
+
+
 def test_evaluate_all(client):
     results = client.post("/api/runs/evaluate").get_json()
     assert len(results) == 5
@@ -338,6 +345,25 @@ def test_audit_names_offline_nodes(client, executor):
     # the page can warn that the log may be incomplete.
     body = client.get("/api/audit").get_json()
     assert body == {"entries": [], "unreachable": ["monitor"]}
+
+
+# Long-duration runs (SCRUM-46)
+
+def test_longrun_lists_runs_with_their_node(client, executor):
+    executor.longrun.start("soak-1", interval_s=60, max_drift=1, now=0)
+    executor.longrun.tick("soak-1", lambda: (True, {"temp": 20}), now=0)
+    body = client.get("/api/longrun").get_json()
+    [run] = body["runs"]
+    assert (run["node"], run["run_id"], run["samples"]) == ("executor", "soak-1", 1)
+    assert run["measures"] == {"temp": [[0, 20.0]]}
+    # The monitor in the executor fixture's cluster.json is not running.
+    assert body["unreachable"] == ["monitor"]
+
+
+def test_longrun_cannot_be_written_from_the_browser(client, executor):
+    for method in ("post", "put", "delete"):
+        response = getattr(client, method)("/api/longrun", json={"run_id": "x"})
+        assert response.status_code in (404, 405)
 
 
 def test_audit_cannot_be_written_from_the_browser(client, executor):

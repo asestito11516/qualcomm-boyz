@@ -17,6 +17,7 @@ class StationLimits:
     allowed_pins: tuple[int, ...]
     temperature_ceiling_c: float
     max_retries: int
+    persistent_failure_threshold: int = 2
 
     @classmethod
     def conservative_defaults(cls) -> "StationLimits":
@@ -82,6 +83,12 @@ class StationLimits:
                 "max_retries must be a non-negative integer"
             )
 
+        persistent_failure_threshold = data.get(
+            "persistent_failure_threshold", cls.persistent_failure_threshold
+        )
+        if type(persistent_failure_threshold) is not int or persistent_failure_threshold < 2:
+            raise LimitsConfigError("persistent_failure_threshold must be an integer of at least 2")
+
         allowed_pins_raw = data["allowed_pins"]
 
         if not isinstance(allowed_pins_raw, list):
@@ -113,6 +120,7 @@ class StationLimits:
             allowed_pins=tuple(allowed_pins),
             temperature_ceiling_c=temperature_ceiling,
             max_retries=max_retries,
+            persistent_failure_threshold=persistent_failure_threshold,
         )
 
 

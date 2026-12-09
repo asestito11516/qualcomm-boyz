@@ -12,6 +12,8 @@ server hands it to the browser. Everything the app shows comes from the
     POST /api/runs/evaluate           store the verdict in every run file
     POST /api/runs/<file>/evaluate    store the verdict in one run file
     GET  /api/runs/<file>/report      download one run's failure report (Markdown)
+    GET  /api/runs/<file>/detail      one run's timeline, measurement chart,
+                                      raw logs and triage with citations
     GET  /api/stations                every station's safety limits
     GET  /api/designer                the cluster designer's saved layout and
                                       the cluster.json it maps onto
@@ -30,6 +32,7 @@ server hands it to the browser. Everything the app shows comes from the
     POST /api/cluster/classifier-suite/baseline  record the latest report as baseline
     GET  /api/audit                   every node's audit log, merged by time
     GET  /api/audit/export            the same audit log as a CSV download
+    GET  /api/longrun                 every node's long-duration runs and trends
 
 Both audit addresses take optional ?run=RUN_ID&approver=NAME filters and
 only read the log; nothing in the browser can add to or change it.
@@ -46,7 +49,6 @@ import tempfile
 import threading
 import urllib.error
 import urllib.parse
-import urllib.request
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from importlib.resources import files
@@ -57,6 +59,7 @@ from flask import Flask, Response, abort, jsonify, request, send_from_directory
 
 from .audit import to_csv
 from .cluster.contract import ROLES, envelope
+from .cluster.protocol import MeshRoleEndpoints, cluster_endpoints, station_request
 from .cluster.health import STATION_TAG, check_station, explain, problems
 from .cluster.roles import SIMULATED_SAMPLES, SIMULATED_STATION_FAULTS
 from .dashboard import DEFAULT_VERDICTS, build_dashboard
@@ -64,6 +67,7 @@ from .designer import LayoutError, load_state, save_layout, version
 from .cluster.evaluation import run_suite
 from .loader import _inspect, _summarise, scan_presets
 from .report import build_report
+from .rundetail import build_detail
 from .runs import RunError, judge_run, load_run, record_verdict, scan_runs
 from .safety import LimitsConfigError, load_limits
 
@@ -228,22 +232,22 @@ def _stations_payload(stations_dir):
 #####################################################
 # Sends one request to a node and returns its JSON answer.
 #
-# In:  url     - the full address, e.g. http://127.0.0.1:8711/health
+# In:  endpoints - ordered base URLs for one role
+#      path    - the HTTP path, e.g. /health
 #      message - a dict to POST, or None for a GET
-# Out: the decoded JSON; raises OSError if the node cannot be reached
+# Out: the responding URL and decoded JSON; raises OSError if the node cannot be reached
 #      and ValueError if it refuses the request
 #
 #####################################################
-def _node_request(url, message=None):
-    data = json.dumps(message).encode() if message is not None else None
-    req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})
+def _node_request(endpoints, path, message=None):
     try:
-        with urllib.request.urlopen(req, timeout=_NODE_TIMEOUT_S) as response:
-            return json.load(response)
+        return station_request(endpoints, path, message,
+                               timeout=5 if isinstance(endpoints, MeshRoleEndpoints) else _NODE_TIMEOUT_S)
     except urllib.error.HTTPError as e:
         # The node answered but refused, e.g. a malformed message (400).
         try:
-            reason = json.load(e).get("error", str(e))
+            with e:
+                reason = json.load(e).get("error", str(e))
         except ValueError:
             reason = str(e)
         raise ValueError(reason) from None
@@ -254,7 +258,7 @@ def _node_request(url, message=None):
 # one timeline. Each node keeps its own log in its own database, so the
 # server asks each one over HTTP, the same way it reads /results.
 #
-# In:  peers    - {role: base url} of every node in cluster.json
+# In:  peers    - {role: ordered base URLs} of every node in cluster.json
 #      run_id   - only this run's entries (None or "" means every run)
 #      approver - only entries this person approved (None or "" means all)
 # Out: (entries, unreachable): the entries, oldest first, as dicts with
@@ -267,15 +271,37 @@ def _audit_entries(peers, run_id=None, approver=None):
     # Empty filters are left out, so the node returns everything.
     query = urllib.parse.urlencode({k: v for k, v in (("run", run_id), ("approver", approver)) if v})
     entries, unreachable = [], []
-    for role, url in peers.items():
+    for role, endpoints in peers.items():
         try:
-            entries += _node_request(url + "/audit" + ("?" + query if query else ""))
+            _, rows = _node_request(endpoints, "/audit" + ("?" + query if query else ""))
+            entries.extend(rows)
         except (OSError, ValueError):
             unreachable.append(role)
     # The timestamps share one fixed UTC format, so sorting the text sorts
     # by time.
     entries.sort(key=lambda entry: entry["ts"])
     return entries, unreachable
+
+
+#####################################################
+# Collects the long runs (SCRUM-46) from every node. Each node keeps its
+# own long runs in its own database, so the server asks each one over
+# HTTP, the same way it reads the audit log.
+#
+# In:  peers - {role: base url} of every node in cluster.json
+# Out: (runs, unreachable): every node's long runs, each with a "node"
+#      key naming the role that holds it, and the roles that could not
+#      be asked (offline nodes)
+#
+#####################################################
+def _longruns(peers):
+    runs, unreachable = [], []
+    for role, url in peers.items():
+        try:
+            runs += [{**run, "node": role} for run in _node_request(url + "/longrun")]
+        except (OSError, ValueError):
+            unreachable.append(role)
+    return runs, unreachable
 
 
 #####################################################
@@ -287,10 +313,16 @@ def _audit_entries(peers, run_id=None, approver=None):
 # Out: the Flask app, ready for app.run() or app.test_client()
 #
 #####################################################
-def create_app(presets_dir="presets", runs_dir="runs", config_dir="config"):
+def create_app(presets_dir="presets", runs_dir="runs", config_dir="config", mesh_members=None,
+               mesh_controller=None, mesh_labels=None):
     presets_dir, runs_dir, config_dir = Path(presets_dir), Path(runs_dir), Path(config_dir)
     app = Flask(__name__, static_folder=None)
     from .communication_web import communication
+    app.config["COMMUNICATION_CLUSTER_CONFIG"] = config_dir / "cluster.json"
+    app.config["MESH_MEMBERS"] = mesh_members
+    if mesh_members:
+        from .cluster.console import ClusterConsole
+        app.extensions["cluster_console"] = ClusterConsole(mesh_members, mesh_controller, mesh_labels)
     app.register_blueprint(communication)
     suite_path = config_dir.parent / "data" / "classifier-suite.json"
     suite_lock = threading.Lock()
@@ -315,12 +347,32 @@ def create_app(presets_dir="presets", runs_dir="runs", config_dir="config"):
                 temporary.unlink(missing_ok=True)
 
     def peers():
+        if mesh_members:
+            return cluster_endpoints({"mesh": mesh_members})
         # Re-read so an edited cluster.json is picked up without a restart.
         path = config_dir / "cluster.json"
         if not path.is_file():
             return {}
         config = json.loads(path.read_text())
-        return {role: f"http://{s['host']}:{s['port']}" for role, s in config.items() if role in ROLES}
+        return cluster_endpoints(config)
+
+    @app.route("/_mesh/<path:path>", methods=["GET", "POST"])
+    def mesh_gateway(path):
+        if not mesh_members or not (path in ("health", "stations", "messages", "batches", "cluster")
+                                    or path.startswith("runs/")):
+            abort(404)
+        from .cluster.mesh import mesh_request
+        try:
+            if path == "health":
+                mesh_request(mesh_members, "/cluster", timeout=4)
+                return jsonify(status="ready", version=1)
+            return jsonify(mesh_request(mesh_members, "/" + path,
+                           request.get_json() if request.method == "POST" else None, timeout=5))
+        except urllib.error.HTTPError as exc:
+            with exc:
+                return Response(exc.read(4096), status=exc.code, mimetype="application/json")
+        except (OSError, ValueError) as exc:
+            return jsonify(error=str(exc)), 503
 
     def station_fault(value):
         # Simulation only: a station fault for the nodes' self-tests.
@@ -427,6 +479,16 @@ def create_app(presets_dir="presets", runs_dir="runs", config_dir="config"):
             "Content-Disposition": f'attachment; filename="{path.stem}_report.md"',
         })
 
+    @app.get("/api/runs/<name>/detail")
+    def run_detail(name):
+        path = run_path(name)
+        try:
+            # load_run gives (run, preset); "*" passes them as the last two
+            # arguments.
+            return jsonify(build_detail(name, *load_run(path, presets_dir)))
+        except RunError as e:
+            return jsonify({"error": "run could not be loaded", "problems": e.problems}), 422
+
     @app.post("/api/runs/evaluate")
     def evaluate_all():
         results = []
@@ -494,19 +556,21 @@ def create_app(presets_dir="presets", runs_dir="runs", config_dir="config"):
         n = max(1, min(n, 50))
         nodes = peers()
 
-        def results(url):
+        def results(endpoints):
             try:
-                return _node_request(url + "/results")
+                return _node_request(endpoints, "/results")
             except (OSError, ValueError):
-                return None
+                return endpoints[0], None
 
         # In parallel, so one slow node costs one timeout, not five.
         with ThreadPoolExecutor(max_workers=len(nodes) + 1) as pool:
             health = pool.submit(check_station, nodes, "none", _NODE_TIMEOUT_S)
-            answers = {role: pool.submit(results, url) for role, url in nodes.items()}
-            answers = {role: future.result() for role, future in answers.items()}
+            requests = {role: pool.submit(results, endpoints) for role, endpoints in nodes.items()}
+            responses = {role: future.result() for role, future in requests.items()}
             health = health.result()
-        status = [{"role": role, "url": url, "online": answers[role] is not None} for role, url in nodes.items()]
+        status = [{"role": role, "url": url, "online": rows is not None}
+                  for role, (url, rows) in responses.items()]
+        answers = {role: rows for role, (_, rows) in responses.items()}
         return jsonify(build_dashboard(status, answers, health, _runs_payload(runs_dir, presets_dir), n))
 
     # Cluster ---------------------------------------------------------
@@ -557,12 +621,12 @@ def create_app(presets_dir="presets", runs_dir="runs", config_dir="config"):
     @app.get("/api/cluster")
     def cluster():
         nodes = []
-        for role, url in peers().items():
+        for role, endpoints in peers().items():
             try:
-                health = _node_request(url + "/health")
+                url, health = _node_request(endpoints, "/health")
                 nodes.append({"role": role, "url": url, "online": health.get("status") == "ready"})
             except (OSError, ValueError):
-                nodes.append({"role": role, "url": url, "online": False})
+                nodes.append({"role": role, "url": endpoints[0], "online": False})
         return jsonify({"roles": list(ROLES), "nodes": nodes})
 
     @app.get("/api/cluster/actions")
@@ -573,18 +637,20 @@ def create_app(presets_dir="presets", runs_dir="runs", config_dir="config"):
 
     @app.get("/api/cluster/<role>/results")
     def node_results(role):
-        url = peers().get(role)
-        if url is None:
+        endpoints = peers().get(role)
+        if endpoints is None:
             abort(404, description=f"no node {role} in cluster.json")
         try:
-            return jsonify(_node_request(url + "/results"))
+            _, rows = _node_request(endpoints, "/results")
+            return jsonify(rows)
         except (OSError, ValueError) as e:
             abort(502, description=f"{role} is not reachable: {e}")
 
     @app.post("/api/cluster/submit")
     def submit():
-        url = peers().get("executor")
-        if url is None:
+        nodes = peers()
+        endpoints = nodes.get("executor")
+        if endpoints is None:
             abort(404, description="no executor in cluster.json")
         body = request.get_json(silent=True) or {}
         action, arguments = body.get("action"), body.get("arguments", {})
@@ -601,7 +667,7 @@ def create_app(presets_dir="presets", runs_dir="runs", config_dir="config"):
             payload["simulated_fault"] = fault
         # The station checks itself first, so a setup problem blocks the
         # run instead of being reported as a DUT failure.
-        health = check_station(peers(), station_fault(body.get("simulated_station_fault")), _NODE_TIMEOUT_S)
+        health = check_station(nodes, station_fault(body.get("simulated_station_fault")), _NODE_TIMEOUT_S)
         payload["health"] = health
         try:
             message = envelope(run_id, "executor", payload)
@@ -610,7 +676,7 @@ def create_app(presets_dir="presets", runs_dir="runs", config_dir="config"):
         # A blocked run is still sent when the executor is up, so it has a
         # record too: the executor stores it as "blocked" and runs nothing.
         try:
-            ack = _node_request(url + "/messages", message)
+            _, ack = _node_request(endpoints, "/messages", message)
         except (OSError, ValueError) as e:
             if health["healthy"] and isinstance(e, ValueError):
                 abort(400, description=f"executor refused the message: {e}")
@@ -637,6 +703,13 @@ def create_app(presets_dir="presets", runs_dir="runs", config_dir="config"):
         return Response(to_csv(entries), mimetype="text/csv", headers={
             "Content-Disposition": 'attachment; filename="audit_log.csv"',
         })
+
+    # Long-duration runs ------------------------------------------------
+
+    @app.get("/api/longrun")
+    def longrun():
+        runs, unreachable = _longruns(peers())
+        return jsonify({"runs": runs, "unreachable": unreachable})
 
     # The React app ---------------------------------------------------
 

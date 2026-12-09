@@ -1,0 +1,34 @@
+{
+  "executor": {
+    "host": "127.0.0.2",
+    "alternate_hosts": [
+      "127.0.0.1"
+    ],
+    "bind": "127.0.0.1",
+    "port": 18711
+  },
+  "monitor": {
+    "host": "127.0.0.2",
+    "alternate_hosts": [
+      "127.0.0.1"
+    ],
+    "bind": "127.0.0.1",
+    "port": 18712
+  },
+  "triage": {
+    "host": "127.0.0.2",
+    "alternate_hosts": [
+      "127.0.0.1"
+    ],
+    "bind": "127.0.0.1",
+    "port": 18713
+  },
+  "reasoner_reporter": {
+    "host": "127.0.0.2",
+    "alternate_hosts": [
+      "127.0.0.1"
+    ],
+    "bind": "127.0.0.1",
+    "port": 18714
+  }
+}
