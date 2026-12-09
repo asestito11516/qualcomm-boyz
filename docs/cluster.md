@@ -178,9 +178,31 @@ teststation approve data/nodes/executor.sqlite3 MESSAGE_ID
 The command displays the persisted request and asks the operator to type
 `APPROVE`. Approval is bound to that immutable message ID and consumed before
 execution. A crash after consumption requires manual reconciliation; approval
-cannot authorize automatic replay. No HTTP approval endpoint exists. Protect
-the database, policy files, and local operator shell from agent access: the
-existing unauthenticated HTTP transport is not a human identity mechanism.
+cannot authorize automatic replay. Protect the database, policy files, and
+local operator shell from agent access: the unauthenticated HTTP transport is
+not a human identity mechanism on its own.
+
+### Approving from the dashboard
+
+The **Approval needed** card on the dashboard shows the exact action, its
+arguments and the full request, with an **Approve** button. One click
+approves; the web server passes it to the executor's `POST /approve`
+(`cluster/approve.py`), which grants it exactly as `teststation approve` does:
+
+- The approval carries the SHA-256 of the persisted request the dashboard
+  showed; if the request no longer matches, it is refused (409).
+- The server accepts approvals only as JSON from its own pages (a request
+  whose `Origin` is another site is refused).
+- The audit log records it with approver "dashboard operator" and
+  `actor_name` "dashboard operator (via dashboard)".
+- Only the executor has an `/approve` address. Start it with
+  `TESTSTATION_DASHBOARD_APPROVAL=0` to turn dashboard approval off; the
+  shell command still works.
+
+There is no login or approval code, so anything that can reach the web
+server or the executor over HTTP can approve a tier 3 action, an agent
+included. Keep the cluster on a trusted lab network, and turn dashboard
+approval off wherever agents could reach these addresses.
 Audit entries describe permission and execution attempts, not exactly-once
 physical effects. Hardware and deletion adapters are intentionally uninstalled;
 even approved requests fail until trusted adapters are implemented with hardware

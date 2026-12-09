@@ -57,7 +57,7 @@ function Headline({ data }) {
     tone = "warn";
     icon = "key";
     title = s.pending_approvals === 1 ? "1 run is waiting for your approval" : `${s.pending_approvals} runs are waiting for your approval`;
-    hint = "Copy the approve command from the card below and run it on the executor's machine.";
+    hint = "Check the request in the card below, then approve it there.";
   }
   if (errors) {
     tone = "bad";
@@ -149,29 +149,75 @@ function Numbers({ data }) {
 }
 
 // One card per thing the operator has to act on.
-function NeedsYou({ attention, health }) {
+// A tier 3 action waiting for a human: exactly what it would do, and an
+// Approve button. The shell command still works as well.
+function ApprovalCard({ approval: a, onDone }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const [done, setDone] = useState(false);
+  const args = a.request?.arguments ?? {};
+
+  const approve = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.approve(a.message_id, a.request_sha256);
+      setDone(true);
+      onDone?.();
+    } catch (err) {
+      setError(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <h3>Approval needed</h3>
+      <p>Run <strong>{a.run_id}</strong> wants to <code>{a.requested}</code>, a tier 3 action.</p>
+      <dl className="approval-request">
+        <dt>Action</dt><dd><code>{a.request?.action ?? a.requested}</code></dd>
+        <dt>Arguments</dt>
+        <dd>{Object.keys(args).length ? <code>{JSON.stringify(args)}</code> : <span className="muted">none</span>}</dd>
+        {a.request?.rationale && <><dt>Why</dt><dd>{a.request.rationale}</dd></>}
+      </dl>
+      <details className="small">
+        <summary>Full request</summary>
+        <pre className="todo-command">{JSON.stringify(a.request, null, 2)}</pre>
+      </details>
+      {done ? (
+        <p className="approval-done"><Icon name="check" size={16} /> Approved. The executor will run it now.</p>
+      ) : (
+        <>
+          {error && <p className="problem small" role="alert">{error.message}</p>}
+          <div className="todo-actions approval-actions">
+            <button type="button" className="button primary" disabled={busy} onClick={approve}>
+              <Icon name="key" size={16} />{busy ? "Approving…" : "Approve"}
+            </button>
+          </div>
+        </>
+      )}
+      <details className="small">
+        <summary>Or approve from a shell on the executor's machine</summary>
+        <div className="todo-actions"><CopyButton text={a.command} label="Copy approve command" /></div>
+        <code className="todo-command">{a.command}</code>
+      </details>
+    </>
+  );
+}
+
+function NeedsYou({ attention, health, onChanged }) {
   if (attention.length === 0) return null;
   return (
     <div className="todo-grid">
       {attention.map((a, i) => (
-        <article key={i} className={`todo tone-${a.tone}`}>
+        <article key={a.message_id ?? i} className={`todo tone-${a.tone}`}>
           <span className="todo-icon">
             <Icon name={a.kind === "approval" ? "key" : "alert"} size={20} />
           </span>
           <div className="todo-body">
             {a.kind === "approval" ? (
-              <>
-                <h3>Approval needed</h3>
-                <p>Run <strong>{a.run_id}</strong> wants to <code>{a.requested}</code>, a tier 3 action.</p>
-                <div className="todo-actions">
-                  <CopyButton text={a.command} label="Copy approve command" />
-                  <span className="muted small">Run it in a shell on the executor's machine.</span>
-                </div>
-                <details className="small">
-                  <summary>Show command</summary>
-                  <code className="todo-command">{a.command}</code>
-                </details>
-              </>
+              <ApprovalCard approval={a} onDone={onChanged} />
             ) : a.kind === "station" ? (
               <>
                 <h3>Station needs fixing</h3>
@@ -353,7 +399,7 @@ export default function Dashboard() {
         </p>
       )}
       <Numbers data={{ ...data, n }} />
-      <NeedsYou attention={data.attention} health={data.health} />
+      <NeedsYou attention={data.attention} health={data.health} onChanged={dash.reload} />
       <Pipeline nodes={data.nodes} current={data.current} health={data.health} />
       <div className="dash-cols">
         <Running current={data.current} latest={data.latest} now={now} />

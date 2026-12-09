@@ -74,6 +74,7 @@ src/teststation/
 ├── loader.py schema.py      preset format and validator
 ├── runs.py verdict.py       run files and pass/fail verdicts
 ├── report.py                developer-ready failure reports (Markdown)
+├── summary.py gemini.py     plain-language summary across runs for a lead
 ├── audit.py                 append-only audit log of actions and approvals
 ├── server.py                Flask API, and serves the built web app
 ├── cluster/                 UNO Q node roles, message contract, action tiers
@@ -114,6 +115,7 @@ normal board operation does not require opening a shell on every board.
 | `teststation evaluate [FILES]` | Judge run files and store the verdict in them. | [presets-and-runs.md](docs/presets-and-runs.md#runs-and-verdicts) |
 | `teststation report RUN_FILE [-o FILE]` | Write a run's failure report as Markdown. | [presets-and-runs.md](docs/presets-and-runs.md#failure-reports) |
 | `teststation review RUN_FILE --by NAME` | Mark a run's failure report as reviewed (it is a draft until then). | [presets-and-runs.md](docs/presets-and-runs.md#failure-reports) |
+| `teststation summary [RUN_FILES] [-o FILE] [--json] [--no-ai] [--link-base URL]` | Plain-language summary across every run for a lead (or, given run files, one per run): readiness, pass rate, top problems, open issues. Exit 0 only when ready. `evaluate --summary FILE` writes it right after a batch. | [lead-summary.md](docs/lead-summary.md) |
 | `teststation serve` | Web app at http://127.0.0.1:8000. | [below](#web-app) |
 | `teststation node --role ROLE [--limits FILE]` | Run one node of the four-role cluster. | [cluster.md](docs/cluster.md) |
 | `teststation cluster-demo` | Start four local nodes and check delivery and restart recovery. | [cluster.md](docs/cluster.md#run-and-verify) |
@@ -136,9 +138,10 @@ teststation serve            # then open http://127.0.0.1:8000
 | --- | --- |
 | Dashboard | Station status for the operator, refreshed every 3 seconds: nodes online, station health, what's running and which step it is on, the last 5/10/20 verdicts (cluster runs and run files, with their station/setup or DUT tag), and a "Needs you" list (approvals with the command to run, an unhealthy station, runs stopped by an error). |
 | Overview | Counts of presets, runs, online nodes and stations, and a list of what needs attention (invalid files, failed runs, stale or unstored verdicts). |
+| Lead summary | Where testing stands in plain words for a non-technical reader: a readiness signal (Ready / Ready with caution / Not ready) and why, pass rate, the most common problems, open issues, each linked to its run and failure report. "Download for email" saves it as Markdown. See [lead-summary.md](docs/lead-summary.md). |
 | Presets | Browse presets, their steps, limits, runs and validity checks. Edit, duplicate or create a preset in a YAML editor that re-checks as you type and only saves a valid preset. |
-| Runs | Filter runs by result or by tag (station/setup or DUT), see each step's verdict, the out-of-range readings and the station health check taken before the run, and store verdicts (one run or all). |
-| Cluster | Station communication shows live peers, the elected coordinator, role assignments, majority availability and recovery events. Move roles with the assignment selectors or run a managed failover test that restores the peer automatically. The Agent pipeline tab retains the action form, station health, per-role results, classifier and audit log. |
+| Runs | Filter runs by result or by tag (station/setup or DUT), read a plain-language (AI-written when Gemini is set up) summary of the run, see each step's verdict, the out-of-range readings and the station health check taken before the run, and store verdicts (one run or all). |
+| Cluster | See which nodes are up and the station's health, send a run to the executor (any client action, with its policy tier and bounds shown, and optionally a simulated DUT or station fault; an unhealthy station blocks the run with the reason), and follow what each node processed, including the triage category, confidence and station/setup or DUT tag. |
 | Stations | Each station's safety limits. |
 
 On **Cluster**, the **Classifier accuracy** panel runs a labeled demo suite,
@@ -149,10 +152,11 @@ are editable and the report can be downloaded. See
 [classifier suite scoring](docs/cluster.md#classifier-suite-scoring).
 
 Tier 3 actions (`start_hardware`, `delete_data`) show as "awaiting approval"
-with the `teststation approve` command to run. The web app cannot approve
-anything: by design, approval needs a local operator shell (see
-[cluster.md](docs/cluster.md#action-permissions-scrum-21)). The server has
-no login, so keep it on a trusted lab network.
+on the Dashboard. Approve them there with the Approve button, or with
+`teststation approve` in a local shell. See
+[cluster.md](docs/cluster.md#approving-from-the-dashboard). The server has
+no login, so anyone who can reach it can approve: keep it on a trusted lab
+network.
 
 The dashboard runs on the cluster itself: `teststation serve` on the
 machine (or UNO Q) that can reach the nodes, nothing else to install.

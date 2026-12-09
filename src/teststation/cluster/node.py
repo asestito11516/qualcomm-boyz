@@ -8,6 +8,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from .approve import ApprovalRefused, DashboardApproval, request_digest
 from .contract import MAX_MESSAGE_BYTES, ROLES, envelope, next_message_id, validate
 from .health import RunBlocked
 from .protocol import cluster_endpoints, station_request
@@ -20,8 +21,11 @@ from ..safety.mock_hardware import MockHardware
 
 
 class Node:
-    def __init__(self, role, database, peers, limits=None, hardware=None, forward=True):
+    def __init__(self, role, database, peers, limits=None, hardware=None, forward=True, approval=None):
         self.role, self.peers = role, peers
+        # Dashboard approval of tier 3 actions; only the executor holds
+        # them (approve.py).
+        self.approval = approval or DashboardApproval(enabled=None if role == "executor" else False)
         self.forward = forward
         # Physical commands pass the station's safety limits after the policy tier check.
         # No limits means fail-closed defaults; MockHardware stands in for Bridge RPC.
@@ -85,6 +89,11 @@ class Node:
             results.append({"message_id": message_id, "run_id": message["run_id"],
                             "received_at": message["timestamp"], "action": message["payload"].get("action"),
                             "state": state, "payload": json.loads(result) if result else None, "error": error})
+            if state == "awaiting_approval":
+                # What the operator is asked to approve, and its fingerprint,
+                # so an approval is bound to exactly this request.
+                results[-1]["request"] = message["payload"]
+                results[-1]["request_sha256"] = request_digest(body)
             if message["step"] == "retry":
                 retry = message["payload"].get("retry")
                 results[-1]["retry_of"] = retry.get("root_message_id") if isinstance(retry, dict) else None
@@ -327,7 +336,8 @@ def handler_for(node):
             # /audit takes optional ?run=...&approver=... filters.
             query = {key: values[0] for key, values in urllib.parse.parse_qs(url.query).items()}
             if url.path == "/health":
-                self.reply(200, {"role": node.role, "status": "ready"})
+                self.reply(200, {"role": node.role, "status": "ready",
+                                 "dashboard_approval": node.approval.enabled})
             elif url.path == "/selftest":
                 # The node's part of the pre-run station health check.
                 fault = urllib.parse.parse_qs(url.query).get("simulated_fault", ["none"])[0]
@@ -347,6 +357,9 @@ def handler_for(node):
                 self.reply(404, {"error": "not found"})
 
         def do_POST(self):
+            if self.path == "/approve" and node.role == "executor":
+                self.approve()
+                return
             if self.path != "/messages":
                 self.reply(404, {"error": "not found"})
                 return
@@ -359,6 +372,24 @@ def handler_for(node):
                 self.reply(202, node.receive(message))
             except (ValueError, TypeError, KeyError) as exc:
                 self.reply(400, {"error": str(exc)})
+
+        # A human approval from the dashboard's Approve button
+        # (approve.DashboardApproval).
+        def approve(self):
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 0 < length <= 4096:
+                    raise ValueError("invalid request size")
+                request = json.loads(self.rfile.read(length))
+                with node.lock:
+                    message = node.approval.approve(node.db, request)
+            except ApprovalRefused as exc:
+                self.reply(exc.status, {"error": str(exc)})
+            except (ValueError, TypeError) as exc:
+                self.reply(400, {"error": str(exc)})
+            else:
+                self.reply(200, {"approved": True, "message_id": message["message_id"],
+                                 "run_id": message["run_id"]})
     return Handler
 
 

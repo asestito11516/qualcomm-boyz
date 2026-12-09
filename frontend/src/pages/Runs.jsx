@@ -10,6 +10,7 @@ import {
   Badge, Callout, Card, Empty, ErrorBox, HealthChecks, Icon, PageHeader, Spinner, StatusIcon, TagBadge, Tile, toneOf,
 } from "../components.jsx";
 import { STEP_STATUS_LABEL, formatTime } from "../format.js";
+import { RunSummaryText } from "../RunSummary.jsx";
 import { useApi } from "../useApi.js";
 
 // The filters always shown; the rest appear only when something matches.
@@ -93,6 +94,8 @@ function RunDetail({ entry, onEvaluated }) {
           </p>
         </div>
       </div>
+      <h3>In short</h3>
+      <RunSummaryText file={entry.file} />
       <ErrorBox error={error} />
       {!entry.stored && (
         <Callout title="Verdict not stored yet">
