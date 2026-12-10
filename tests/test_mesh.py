@@ -72,7 +72,11 @@ def test_batch_state_and_event_ids_are_identical_on_all_replicas(cluster):
     message = batch("parallel", "*", [{"action": "simulate_dut"}])
     leader.submit(message, "batch")
     drain(leader)
-    leader.journal.barrier()
+    # Internal follower snapshots may trail a majority-committed result.
+    for _ in range(2):
+        leader.journal.barrier()
+        for future in list(leader.journal.inflight.values()):
+            future.result(timeout=2)
     snapshots = [peer.snapshot("parallel") for peer in peers.values()]
     assert snapshots[0] == snapshots[1] == snapshots[2]
     assert snapshots[0]["status"] == "passed"
@@ -80,6 +84,20 @@ def test_batch_state_and_event_ids_are_identical_on_all_replicas(cluster):
         check_result(station["result"]["payload"])
     with pytest.raises(ValueError, match="reused"):
         leader.submit(batch("parallel", "*", [{"action": "no_such_action"}]), "batch")
+
+
+def test_compact_status_preserves_counts_and_pending_hardware_guard(cluster):
+    peers, _ = cluster
+    leader = peers["a"]
+    leader.submit(envelope("complete", "executor", {}), "pipeline")
+    drain(leader)
+    leader.submit(envelope("physical", "executor", {"action": "set_output"}), "pipeline")
+    full = leader.state()
+    compact = leader.public("GET", "/cluster?summary=1")
+    assert "jobs" not in compact
+    assert compact["completed"] == sum(j["state"] == "done" for j in full["jobs"])
+    assert compact["pending"] == 1 and compact["pending_non_replayable"] is True
+    assert compact["roles"] == full["roles"] and compact["leader"] == full["leader"]
 
 
 def test_pending_simulation_moves_after_owner_disappears(cluster):
@@ -249,3 +267,17 @@ def test_client_timeout_reserves_time_for_survivors_and_remembers_working_addres
     calls.clear()
     assert mesh.mesh_request(members, "/role/executor/health", timeout=0.3)["ready"]
     assert calls == ["http://alive:9300/role/executor/health"]
+
+
+def test_client_learns_leader_instead_of_repeatedly_proxying_through_follower(monkeypatch):
+    from teststation.cluster import mesh
+    monkeypatch.setattr(mesh, "_CLIENT_HINTS", {})
+    calls = []
+    def request(url, message, timeout):
+        calls.append(url)
+        return {"leader": "b"}
+    monkeypatch.setattr(mesh, "rpc", request)
+    members = {"a": "http://follower:9300", "b": "http://leader:9300", "c": "http://third:9300"}
+    mesh.mesh_request(members, "/cluster?summary=1")
+    mesh.mesh_request(members, "/role/executor/health")
+    assert calls == ["http://follower:9300/cluster?summary=1", "http://leader:9300/role/executor/health"]

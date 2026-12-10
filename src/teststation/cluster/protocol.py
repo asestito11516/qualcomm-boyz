@@ -1,5 +1,6 @@
 """Batch payloads inside the unchanged v1 envelope; bounded HTTP and JSONL audit."""
 import json
+import gzip
 import math
 import os
 import threading
@@ -216,6 +217,9 @@ class Audit:
 
 class Server(ThreadingHTTPServer):
     daemon_threads = True
+    # UI refreshes, workers and Raft peers connect in bursts. The default queue
+    # of five drops connections before a handler can accept them.
+    request_queue_size = 128
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -229,8 +233,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def reply(self, status, value):
         raw = json.dumps(value, allow_nan=False).encode()
+        compressed = len(raw) > 4096 and "gzip" in self.headers.get("Accept-Encoding", "").split(",")
+        if compressed:
+            raw = gzip.compress(raw, compresslevel=1)
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
+        if compressed:
+            self.send_header("Content-Encoding", "gzip")
         self.send_header("Content-Length", str(len(raw)))
         self.end_headers()
         self.wfile.write(raw)

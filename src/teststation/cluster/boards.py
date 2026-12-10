@@ -233,11 +233,19 @@ class Fleet:
 
     def wait_ready(self, timeout=50):
         deadline, error = time.monotonic() + timeout, None
+        majority_since = None
         while time.monotonic() < deadline:
             try:
-                state = mesh_request(self.config["members"], "/cluster", timeout=4)
+                state = mesh_request(self.config["members"], "/cluster?summary=1", timeout=4)
                 expected = {b["node_id"] for b in self.saved["boards"]} - self.offline
                 if expected.issubset(state["reachable"]):
+                    break
+                # A lagging peer must not prevent a usable majority from serving
+                # the UI. Give it a short chance to catch up, then start degraded.
+                majority_since = majority_since or time.monotonic()
+                if time.monotonic() - majority_since >= 2:
+                    print(f"Starting with a confirmed majority ({len(state['reachable'])}/{len(self.config['members'])} peers); "
+                          "remaining peers will rejoin automatically.", flush=True)
                     break
             except (OSError, ValueError) as exc:
                 error = exc
@@ -253,13 +261,17 @@ class Fleet:
                     pass
             raise RuntimeError(f"Boards did not form a cluster: {error}. Check that LAN clients can reach each other on TCP 9300.")
         for board in self.saved["boards"]:
-            if board["node_id"] in self.offline:
+            if board["node_id"] in self.offline or board["node_id"] not in state["reachable"]:
                 continue
-            response = self.ssh.call(board["ssh"], {"action": "check-network", "deployment": self.saved["deployment"],
-                                      "node_id": board["node_id"], "members": self.config["members"]})
+            try:
+                response = self.ssh.call(board["ssh"], {"action": "check-network", "deployment": self.saved["deployment"],
+                                          "node_id": board["node_id"], "members": self.config["members"]})
+            except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+                print(f"Network diagnostic unavailable for {board['ssh']}: {exc}. The confirmed majority remains available.", flush=True)
+                continue
             failed = [c for c in response["checks"] if not c["ok"] and c["node_id"] not in self.offline]
             if failed:
-                raise RuntimeError(f"{board['ssh']} cannot reach its peers: {failed}. Check LAN client isolation/firewall.")
+                print(f"Warning: {board['ssh']} could not reach {failed}; starting with the confirmed majority.", flush=True)
         return state
 
 

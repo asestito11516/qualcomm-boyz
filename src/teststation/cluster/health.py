@@ -105,13 +105,14 @@ def _station_checks(selftest):
     return sensors, limits
 
 
-def check_station(peers, simulated_fault="none", timeout=1.0):
+def check_station(peers, simulated_fault="none", timeout=1.0, requester=None):
     """
     Runs the pre-run check against the nodes in peers (role -> one or more base URLs).
     simulated_fault is passed to the nodes' self-tests (simulation only).
     Returns {"healthy", "checked_at", "checks"}; each check has check,
     target, status and detail.
     """
+    get = requester or _get
     checks = []
 
     def add(check, target, status, detail):
@@ -124,7 +125,7 @@ def check_station(peers, simulated_fault="none", timeout=1.0):
             add("node_up", role, "failed", f"no {role} in cluster.json")
             continue
         try:
-            url, answer = _get(endpoints, "/health", timeout)
+            url, answer = get(endpoints, "/health", timeout)
         except (OSError, ValueError) as exc:
             add("node_up", role, "failed", f"not reachable at {endpoints}: {getattr(exc, 'reason', exc)}")
             continue
@@ -143,7 +144,7 @@ def check_station(peers, simulated_fault="none", timeout=1.0):
         if role not in up:
             return None, f"not checked: the {role} is not up"
         try:
-            _, answer = _get(up[role], "/selftest" + query, timeout)
+            _, answer = get(up[role], "/selftest" + query, timeout)
             if not isinstance(answer, dict):
                 raise ValueError("invalid self-test response")
             return answer, None

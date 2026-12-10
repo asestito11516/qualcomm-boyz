@@ -11,26 +11,47 @@ import { useCallback, useEffect, useRef, useState } from "react";
 export function useApi(load, { interval, deps = [] } = {}) {
   const [state, setState] = useState({ data: null, error: null, loading: true });
   const loadRef = useRef(load);
+  const pendingRef = useRef(null);
+  const generationRef = useRef(0);
   loadRef.current = load;
 
   const reload = useCallback(async () => {
-    try {
-      const data = await loadRef.current();
-      setState({ data, error: null, loading: false });
-      return data;
-    } catch (error) {
-      setState((s) => ({ data: s.data, error, loading: false }));
-      return null;
-    }
+    const generation = generationRef.current;
+    if (pendingRef.current?.generation === generation) return pendingRef.current.promise;
+    const pending = { generation };
+    pending.promise = Promise.resolve().then(async () => {
+      try {
+        const data = await loadRef.current();
+        if (generationRef.current === generation) setState({ data, error: null, loading: false });
+        return data;
+      } catch (error) {
+        if (generationRef.current === generation) {
+          setState((s) => ({ data: s.data, error, loading: false }));
+        }
+        return null;
+      } finally {
+        if (pendingRef.current === pending) pendingRef.current = null;
+      }
+    });
+    pendingRef.current = pending;
+    return pending.promise;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);
 
   useEffect(() => {
+    generationRef.current += 1;
+    let disposed = false, timer;
     setState((s) => ({ ...s, loading: true }));
-    reload();
-    if (!interval) return undefined;
-    const timer = setInterval(reload, interval);
-    return () => clearInterval(timer);
+    async function poll() {
+      await reload();
+      if (!disposed && interval) timer = setTimeout(poll, interval);
+    }
+    poll();
+    return () => {
+      disposed = true;
+      generationRef.current += 1;
+      clearTimeout(timer);
+    };
   }, [reload, interval]);
 
   return { ...state, reload };

@@ -65,11 +65,12 @@ def mesh_request(members, path, message=None, timeout=5):
                 # An offline first address must leave time to contact survivors,
                 # including the web app's short role-health requests.
                 share = remaining * 0.65 if index == 0 and url == preferred else remaining / (len(addresses) - index)
-                result = rpc(url + path, message, min(1.5, share))
+                result = rpc(url + path, message, min(4.0, share))
                 with _CLIENT_HINTS_LOCK:
                     if len(_CLIENT_HINTS) >= 128:
                         _CLIENT_HINTS.pop(next(iter(_CLIENT_HINTS)))
-                    _CLIENT_HINTS[cache_key] = url
+                    leader = result.get("leader") if isinstance(result, dict) else None
+                    _CLIENT_HINTS[cache_key] = endpoints[leader][0] if isinstance(leader, str) and leader in endpoints else url
                 return result
             except OSError as exc:
                 # Validation errors must not be mistaken for a failover opportunity.
@@ -81,7 +82,7 @@ def mesh_request(members, path, message=None, timeout=5):
 
 
 class Mesh:
-    def __init__(self, node_id, config, directory, election_timeout=(1.2, 2.0)):
+    def __init__(self, node_id, config, directory, election_timeout=(3.0, 5.0)):
         self.node_id, self.config = node_id, config
         delay = config.get("simulation_delay_s", 0)
         if type(delay) not in (int, float) or not 0 <= delay <= 2:
@@ -235,13 +236,21 @@ class Mesh:
                           ready_at=ready_at, retry_limit=job["retry_limit"])
         self.events.append({"op": op, "id": command.get("id"), "roles": command.get("roles")})
 
-    def state(self):
+    def state(self, summary=False):
         with self.journal.lock:
-            return {"node_id": self.node_id, "leader": self.journal.leader, "mode": self.journal.mode,
+            state = {"node_id": self.node_id, "leader": self.journal.leader, "mode": self.journal.mode,
                     "term": self.journal.term, "commit_index": self.journal.commit,
                     "quorum": self.journal.majority, "reachable": sorted(self.journal.live),
                     "roles": self.assignments.copy(), "capabilities": self.capabilities,
-                    "jobs": copy.deepcopy(list(self.jobs.values())), "events": self.events[-30:]}
+                    "events": self.events[-30:]}
+            if summary:
+                state.update(completed=sum(j["state"] == "done" for j in self.jobs.values()),
+                             pending=sum(j["state"] == "pending" for j in self.jobs.values()),
+                             pending_non_replayable=any(j["state"] == "pending" and not replay_safe(j["message"])
+                                                       for j in self.jobs.values()))
+            else:
+                state["jobs"] = copy.deepcopy(list(self.jobs.values()))
+            return state
 
     def submit(self, message, workflow):
         validate(message)
@@ -435,7 +444,10 @@ class Mesh:
             if not leader or leader == self.node_id:
                 raise Unavailable("election in progress; retry any live peer")
             return self.journal.call(leader, path, body if method == "POST" else None, timeout=3)
-        self.journal.barrier()
+        # Mutations perform their own admission/verification barrier or commit
+        # a proposal. Do not queue a second identical quorum round for them.
+        if method == "GET":
+            self.journal.barrier()
         url, query = urlsplit(path), parse_qs(urlsplit(path).query)
         run_id, role = query.get("run_id", [None])[0], query.get("role", [None])[0]
         if url.path.startswith("/role/"):
@@ -463,6 +475,11 @@ class Mesh:
                     return self.results(run_id, role)
                 if endpoint == "/deliveries":
                     return []  # Mesh stages use replicated jobs, not legacy HTTP outbox receipts.
+                if endpoint == "/longrun":
+                    owner = self.assignments[role]
+                    if owner == self.node_id:
+                        return self.workers[role].longruns()
+                    return self.journal.call(owner, "/longrun?role=" + role, timeout=3)
                 if endpoint == "/audit":
                     run = query.get("run", [None])[0]
                     approver = query.get("approver", [None])[0]
@@ -481,7 +498,7 @@ class Mesh:
                 return self.verify(body)
         else:
             if url.path == "/cluster":
-                return self.state()
+                return self.state(summary=query.get("summary") == ["1"])
             if url.path == "/results":
                 return self.results(run_id, role)
             if url.path.startswith("/runs/"):
@@ -553,6 +570,11 @@ def handler_for(mesh):
                     if role not in mesh.workers:
                         raise ValueError("unsupported role")
                     result = self_test(role, mesh.workers[role].station, query.get("simulated_fault", ["none"])[0])
+                elif urlsplit(self.path).path == "/longrun":
+                    role = parse_qs(urlsplit(self.path).query).get("role", ["executor"])[0]
+                    if role not in mesh.workers:
+                        raise ValueError("unsupported role")
+                    result = mesh.workers[role].longruns()
                 else:
                     result = mesh.public("GET", self.path)
                 self.reply(200, result)

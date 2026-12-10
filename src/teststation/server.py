@@ -62,7 +62,7 @@ from importlib.resources import files
 from pathlib import Path
 
 import yaml
-from flask import Flask, Response, abort, jsonify, request, send_from_directory
+from flask import Flask, Response, abort, current_app, has_app_context, jsonify, request, send_from_directory
 
 from .audit import to_csv
 from .cluster.contract import ROLES, envelope
@@ -249,6 +249,10 @@ def _stations_payload(stations_dir):
 #####################################################
 def _node_request(endpoints, path, message=None):
     try:
+        if message is None and isinstance(endpoints, MeshRoleEndpoints) and has_app_context():
+            observed = current_app.extensions.get("mesh_observations")
+            if observed and path in ("/health", "/results", "/longrun"):
+                return observed.request(endpoints, path)
         return station_request(endpoints, path, message,
                                timeout=5 if isinstance(endpoints, MeshRoleEndpoints) else _NODE_TIMEOUT_S)
     except urllib.error.HTTPError as e:
@@ -276,6 +280,13 @@ def _node_request(endpoints, path, message=None):
 #
 #####################################################
 def _audit_entries(peers, run_id=None, approver=None):
+    if has_app_context():
+        observed = current_app.extensions.get("mesh_observations")
+        if observed:
+            try:
+                return observed.audit(run_id, approver), []
+            except (OSError, ValueError):
+                return [], list(peers)
     # Empty filters are left out, so the node returns everything.
     query = urllib.parse.urlencode({k: v for k, v in (("run", run_id), ("approver", approver)) if v})
     entries, unreachable = [], []
@@ -331,7 +342,9 @@ def create_app(presets_dir="presets", runs_dir="runs", config_dir="config", mesh
     app.config["MESH_MEMBERS"] = mesh_members
     if mesh_members:
         from .cluster.console import ClusterConsole
+        from .cluster.observations import MeshObservations
         app.extensions["cluster_console"] = ClusterConsole(mesh_members, mesh_controller, mesh_labels)
+        app.extensions["mesh_observations"] = MeshObservations(mesh_members, app.extensions["cluster_console"])
     app.register_blueprint(communication)
     suite_path = config_dir.parent / "data" / "classifier-suite.json"
     suite_lock = threading.Lock()
@@ -594,7 +607,9 @@ def create_app(presets_dir="presets", runs_dir="runs", config_dir="config", mesh
 
     @app.get("/api/health")
     def health():
-        result = check_station(peers(), station_fault(request.args.get("simulated_fault")), _NODE_TIMEOUT_S)
+        observed = app.extensions.get("mesh_observations")
+        result = check_station(peers(), station_fault(request.args.get("simulated_fault")), _NODE_TIMEOUT_S,
+                               requester=observed.request if observed else None)
         return jsonify({**result, "problems": problems(result)})
 
     # Dashboard -------------------------------------------------------
@@ -607,16 +622,20 @@ def create_app(presets_dir="presets", runs_dir="runs", config_dir="config", mesh
             abort(400, description="n must be a whole number")
         n = max(1, min(n, 50))
         nodes = peers()
+        observed = app.extensions.get("mesh_observations")
 
         def results(endpoints):
             try:
+                if observed:
+                    return observed.request(endpoints, "/results")
                 return _node_request(endpoints, "/results")
             except (OSError, ValueError):
                 return endpoints[0], None
 
         # In parallel, so one slow node costs one timeout, not five.
         with ThreadPoolExecutor(max_workers=len(nodes) + 1) as pool:
-            health = pool.submit(check_station, nodes, "none", _NODE_TIMEOUT_S)
+            health = pool.submit(check_station, nodes, "none", _NODE_TIMEOUT_S,
+                                 requester=observed.request if observed else None)
             requests = {role: pool.submit(results, endpoints) for role, endpoints in nodes.items()}
             responses = {role: future.result() for role, future in requests.items()}
             health = health.result()
@@ -672,6 +691,13 @@ def create_app(presets_dir="presets", runs_dir="runs", config_dir="config", mesh
 
     @app.get("/api/cluster")
     def cluster():
+        if mesh_members:
+            state = app.extensions["cluster_console"].snapshot()
+            return jsonify({"roles": list(ROLES), "nodes": [
+                {"role": role, "url": next((node["url"] for node in state["nodes"]
+                                            if node["id"] == state["roles"].get(role)), ""),
+                 "online": state["has_quorum"] and any(node["online"] and node["id"] == state["roles"].get(role)
+                                                       for node in state["nodes"])} for role in ROLES]})
         nodes = []
         for role, endpoints in peers().items():
             try:

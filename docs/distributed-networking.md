@@ -96,6 +96,28 @@ The pipeline display verifies committed stage results and identifies the actual
 worker for each stage. It does not wait for the legacy outbox receipts, which
 the replicated runtime does not generate.
 
+Status polling uses a compact quorum-confirmed summary instead of repeatedly
+downloading history. Large peer responses negotiate gzip compression (with the
+same decoded size limit), and peer listeners accept bursts of connections from
+consensus, workers, and UI readers. Failover observations retry dropped reads
+within a bounded deadline. The failover demo allows 20 seconds for an election
+and 30 seconds for work, then restores the peer immediately. An independent
+60-second board timer restores it even if the laptop closes during the test.
+
+UI health checks, result lists and audit downloads
+share short-lived observations, and browser polls wait for the previous request
+to finish. A missing quorum still appears as unavailable. Submission preflight,
+role assignment and execution continue to require fresh checks; display caches
+do not authorize actions. Peer RPCs allow one second and elections use a randomized
+three-to-five-second timeout to tolerate Wi-Fi/hotspot jitter.
+Journal entries are persisted individually in SQLite, so appending work does
+not rewrite old results. Existing journals migrate automatically and keep a
+`journal.sqlite3.before-incremental.sqlite3` backup. The updated journal format
+requires the updated runtime; restore the backup when rolling back to older code.
+Fresh acknowledgments from a majority complete each consensus round; one slow
+peer is allowed to catch up in the background without delaying every UI request.
+Normal startup can serve a confirmed majority while another peer reconnects.
+
 After completing initial setup, run on the laptop:
 
 ```powershell
