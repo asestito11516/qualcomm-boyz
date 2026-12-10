@@ -19,6 +19,8 @@ ROOT = Path(__file__).resolve().parent.parent
 @pytest.fixture
 def config(tmp_path):
     shutil.copytree(ROOT / "config", tmp_path / "config")
+    # Start without a saved layout, whatever the repository's config holds.
+    (tmp_path / "config" / "designer.json").unlink(missing_ok=True)
     # A "bind" the designer does not edit, which saving must keep.
     path = tmp_path / "config" / "cluster.json"
     cluster = json.loads(path.read_text())
@@ -158,7 +160,7 @@ def test_node_reads_limits_from_cluster_json(config, tmp_path, monkeypatch):
     class Stop(Exception):
         pass
 
-    def fake_node(role, database, peers, limits=None):
+    def fake_node(role, database, peers, limits=None, **kwargs):
         seen["limits"] = limits
         raise Stop
 

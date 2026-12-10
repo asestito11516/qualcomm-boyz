@@ -296,7 +296,7 @@ def _audit_entries(peers, run_id=None, approver=None):
 # own long runs in its own database, so the server asks each one over
 # HTTP, the same way it reads the audit log.
 #
-# In:  peers - {role: base url} of every node in cluster.json
+# In:  peers - {role: ordered base URLs} of every node in cluster.json
 # Out: (runs, unreachable): every node's long runs, each with a "node"
 #      key naming the role that holds it, and the roles that could not
 #      be asked (offline nodes)
@@ -304,9 +304,10 @@ def _audit_entries(peers, run_id=None, approver=None):
 #####################################################
 def _longruns(peers):
     runs, unreachable = [], []
-    for role, url in peers.items():
+    for role, endpoints in peers.items():
         try:
-            runs += [{**run, "node": role} for run in _node_request(url + "/longrun")]
+            _, rows = _node_request(endpoints, "/longrun")
+            runs += [{**run, "node": role} for run in rows]
         except (OSError, ValueError):
             unreachable.append(role)
     return runs, unreachable
@@ -709,11 +710,12 @@ def create_app(presets_dir="presets", runs_dir="runs", config_dir="config", mesh
         if not request.is_json or not isinstance(body, dict):
             abort(400, description="expected a JSON object")
         forward = {"message_id": message_id, **{k: body.get(k) for k in ("by", "request_sha256")}}
-        req = urllib.request.Request(peers()["executor"] + "/approve", data=json.dumps(forward).encode(),
-                                     headers={"Content-Type": "application/json"})
+        endpoints = peers().get("executor")
+        if endpoints is None:
+            abort(404, description="no executor in cluster.json")
         try:
-            with urllib.request.urlopen(req, timeout=_NODE_TIMEOUT_S * 5) as response:
-                return jsonify(json.load(response))
+            _, reply = station_request(endpoints, "/approve", forward, timeout=_NODE_TIMEOUT_S * 5)
+            return jsonify(reply)
         except urllib.error.HTTPError as e:
             try:
                 reason = json.load(e).get("error", str(e))

@@ -167,7 +167,8 @@ python -m teststation peer --node-id uno_4 --config config/mesh.json --host 0.0.
 
 These replace `node --role ...`, `station ...` and `coordinator ...` for the
 distributed workflows. Those older commands and the standalone
-`parallel_stations` prototype remain available for compatibility; they do not
+parallel-stations prototype (`parallel-station`, `parallel-batch`; see
+[parallel-stations.md](parallel-stations.md)) remain available for compatibility; they do not
 gain replication merely by running alongside peers. Do not route a distributed
 demo through the old coordinator's address. Peer databases default to
 `data/mesh/PEER_ID/`. Existing legacy databases are not imported or overwritten.

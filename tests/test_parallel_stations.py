@@ -5,11 +5,11 @@ from pathlib import Path
 
 import pytest
 
-from parallel_stations.coordinator import discover, run_batch
-from parallel_stations.station import SimulatedBoard, Station, load_config, make_server
+from teststation.parallel.coordinator import discover, run_batch
+from teststation.parallel.station import SimulatedBoard, Station, load_config, make_server
 
 
-CONFIG_DIR = Path(__file__).resolve().parent.parent / "parallel_stations" / "config"
+CONFIG_DIR = Path(__file__).resolve().parent.parent / "config" / "parallel"
 
 # Same shape as scrum-15's presets/gpio_loopback.yaml, with a longer settle
 # so the concurrency test can tell parallel from sequential.
@@ -162,7 +162,7 @@ def test_preset_pin_not_wired_safe_stops_before_touching_hardware():
 
 
 def test_invalid_station_config_is_rejected(tmp_path):
-    from parallel_stations.station import StationConfigError
+    from teststation.parallel.station import StationConfigError
 
     path = tmp_path / "station.json"
     path.write_text(json.dumps({"station_id": "", "device": "x", "pins": {}}))

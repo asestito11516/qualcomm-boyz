@@ -16,6 +16,9 @@ does the work; it holds no logic of its own.
     python -m teststation approve DATABASE MESSAGE_ID [--by NAME]
     python -m teststation audit DATABASE... [--run RUN_ID] [--approver NAME] [--output FILE]
     python -m teststation safety-demo [--limits FILE]
+    python -m teststation safe-hold-demo [--data-dir DIR]
+    python -m teststation parallel-station --config FILE [--host HOST] [--port PORT]
+    python -m teststation parallel-batch --preset FILE [--config FILE] [--batch-id ID]
     python -m teststation capture {dump,errors} ...
 """
 
@@ -272,6 +275,9 @@ DELEGATED = {
     "approve": ("cluster.approve", "operator approval of a tier 3 action from a local shell"),
     "audit": ("audit", "export the audit log of agent actions and approvals as CSV"),
     "safety-demo": ("safety.demo", "interactive station safety limits demo"),
+    "safe-hold-demo": ("safe_hold.demo", "interactive Safe-Hold latch and human release demo"),
+    "parallel-station": ("parallel.station", "run a lightweight HTTP station for parallel batches"),
+    "parallel-batch": ("parallel.coordinator", "run one preset on every parallel station at once"),
     "capture": ("capture.__main__", "dump raw node output or show ingestion errors"),
 }
 

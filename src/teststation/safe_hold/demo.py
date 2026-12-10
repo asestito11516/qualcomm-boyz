@@ -6,10 +6,10 @@ import secrets
 from .controller import Controller, FileNotifier, Limit, MemoryHardware
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--data-dir', type=Path, default=Path('demo-data'))
-    args = parser.parse_args()
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog='teststation safe-hold-demo', description=__doc__)
+    parser.add_argument('--data-dir', type=Path, default=Path('data/safe-hold'))
+    args = parser.parse_args(argv)
     pending = {}
 
     def authorize(operator, token, incident):
