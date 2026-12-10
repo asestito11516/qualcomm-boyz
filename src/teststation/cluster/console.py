@@ -57,7 +57,7 @@ class ClusterConsole:
                 with self.lock:
                     return self._response()
             with ThreadPoolExecutor(max_workers=len(self.members) + 1) as pool:
-                future = pool.submit(mesh_request, self.members, "/cluster", timeout=3)
+                future = pool.submit(mesh_request, self.members, "/cluster?summary=1", timeout=5)
                 nodes = list(pool.map(self._probe, self.endpoints.items()))
                 try:
                     state, error = future.result(), None
@@ -105,8 +105,8 @@ class ClusterConsole:
                                "leader": state["leader"] if state else None,
                                "term": state["term"] if state else None,
                                "commit_index": state["commit_index"] if state else None,
-                               "completed": sum(j["state"] == "done" for j in jobs),
-                               "pending": sum(j["state"] == "pending" for j in jobs),
+                               "completed": known.get("completed", sum(j["state"] == "done" for j in jobs)),
+                               "pending": known.get("pending", sum(j["state"] == "pending" for j in jobs)),
                                "can_test_failover": self.controller is not None,
                                "status": ("healthy" if online == len(nodes) else "degraded") if state else
                                          "electing" if online >= required else "paused", "error": error}
@@ -145,8 +145,9 @@ class ClusterConsole:
         with self.lock:
             if self.demo and self.demo["status"] == "running":
                 raise ConsoleError("A failover test is already running")
-            if any(j["state"] == "pending" and not replay_safe(j["message"])
-                   for j in self.last_state["jobs"]):
+            if (self.last_state.get("pending_non_replayable") or
+                    any(j["state"] == "pending" and not replay_safe(j["message"])
+                        for j in self.last_state.get("jobs", []))):
                 raise ConsoleError("Finish pending pin/approval work before running a failover test")
             token = uuid.uuid4().hex[:10]
             self.demo = {"id": token, "status": "running", "phase": "starting", "node_id": node,
@@ -163,7 +164,12 @@ class ClusterConsole:
     def _until(self, function, timeout):
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline and not self.stop.is_set():
-            value = function()
+            try:
+                value = function()
+            except OSError:
+                # A dropped observation during an election is not proof that
+                # the workload failed. Keep checking within the same deadline.
+                value = None
             if value:
                 return value
             self.stop.wait(0.4)
@@ -173,7 +179,7 @@ class ClusterConsole:
         restore_needed, succeeded, error = False, False, None
         try:
             run_id, batch_id = "failover-" + token, "failover-batch-" + token
-            mesh_request(self.members, "/messages", envelope("before-" + run_id, "executor", {"trace": []}), timeout=5)
+            mesh_request(self.members, "/messages", envelope("before-" + run_id, "executor", {"trace": []}), timeout=10)
             # The controller arms independent automatic recovery BEFORE stopping
             # a peer, so closing this web app cannot strand the board offline.
             restore_needed = True
@@ -185,18 +191,18 @@ class ClusterConsole:
                 state = self.snapshot(force=True)
                 offline = not next(n["online"] for n in state["nodes"] if n["id"] == node)
                 return state if offline and state["has_quorum"] and state["leader"] != node else None
-            state = self._until(recovered, 14)
+            state = self._until(recovered, 20)
             self._demo_update(phase="running_without_peer", new_leader=state["leader"])
             survivors = {p: urls for p, urls in self.members.items() if p != node}
-            mesh_request(survivors, "/messages", envelope(run_id, "executor", {"trace": []}), timeout=5)
-            mesh_request(survivors, "/batches", batch(batch_id, "*", [{"action": "simulate_dut"}]), timeout=5)
+            mesh_request(survivors, "/messages", envelope(run_id, "executor", {"trace": []}), timeout=10)
+            mesh_request(survivors, "/batches", batch(batch_id, "*", [{"action": "simulate_dut"}]), timeout=10)
             self.event("test_work_submitted", "Submitted a new pipeline and parallel batch while the peer is offline")
             def complete():
                 rows = mesh_request(survivors, "/results?run_id=" + run_id, timeout=3)
                 report = next((r for r in rows if r["role"] == "reasoner_reporter" and r["state"] == "done"), None)
                 result = mesh_request(survivors, "/runs/" + batch_id, timeout=3)
                 return (report, result) if report and result["finished"] else None
-            report, result = self._until(complete, 15)
+            report, result = self._until(complete, 30)
             observed = self.snapshot(force=True)
             if (report["payload"].get("trace") != list(ROLES) or result["status"] != "passed"
                     or next(n["online"] for n in observed["nodes"] if n["id"] == node)):

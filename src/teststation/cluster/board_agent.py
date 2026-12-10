@@ -220,10 +220,10 @@ class BoardAgent:
             # an SSH disconnect or the laptop/web process exiting mid-demo.
             recovery = "teststation-recover-" + uuid.uuid4().hex
             self.run(["systemd-run", "--user", "--quiet", "--collect", "--unit", recovery,
-                      "--on-active=25s", shutil.which("systemctl") or "/usr/bin/systemctl", "--user", "start", name])
+                      "--on-active=60s", shutil.which("systemctl") or "/usr/bin/systemctl", "--user", "start", name])
             self.control("kill", "--signal=SIGKILL", name, check=False)
             self.control("stop", name)
-            return {"active": False, "automatic_recovery_seconds": 25}
+            return {"active": False, "automatic_recovery_seconds": 60}
         if action == "check-network":
             import urllib.request
             checks = []

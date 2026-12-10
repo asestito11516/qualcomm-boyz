@@ -11,22 +11,30 @@ export class ApiError extends Error {
 }
 
 async function call(method, url, body) {
-  const options = { method, headers: {} };
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), url.includes("/summary") ? 60000 : 15000);
+  const options = { method, headers: {}, signal: controller.signal };
   if (body !== undefined) {
     options.headers["Content-Type"] = "application/json";
     options.body = JSON.stringify(body);
   }
-  let response;
   try {
-    response = await fetch(url, options);
-  } catch {
-    throw new ApiError("Cannot reach the test station server. Is \"teststation serve\" running?", 0);
+    const response = await fetch(url, options);
+    const text = await response.text();
+    let data = null;
+    try { data = JSON.parse(text); } catch { /* Preserve HTTP errors with non-JSON bodies. */ }
+    if (!response.ok) {
+      throw new ApiError(data?.error || `${response.status} ${response.statusText}`, response.status, data);
+    }
+    return data;
+  } catch (error) {
+    if (error instanceof ApiError) throw error;
+    throw new ApiError(controller.signal.aborted
+      ? "The station request timed out. Check the cluster connection and try again."
+      : "Cannot reach the test station server. Is \"teststation serve\" running?", 0);
+  } finally {
+    clearTimeout(timer);
   }
-  const data = await response.json().catch(() => null);
-  if (!response.ok) {
-    throw new ApiError(data?.error || `${response.status} ${response.statusText}`, response.status, data);
-  }
-  return data;
 }
 
 export const api = {

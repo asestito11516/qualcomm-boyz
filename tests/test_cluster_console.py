@@ -88,6 +88,27 @@ def test_failure_demo_rejects_second_loss_and_pending_hardware(observed):
         console.start_failover("a")
 
 
+def test_summary_without_job_history_keeps_counts_and_blocks_unsafe_outage(observed):
+    console, state, _, _, _ = observed
+    del state["jobs"]
+    state.update(completed=2000, pending=1, pending_non_replayable=True)
+    result = console.snapshot(force=True)
+    assert result["completed"] == 2000 and result["pending"] == 1
+    with pytest.raises(ConsoleError, match="pin/approval"):
+        console.start_failover("a")
+
+
+def test_role_status_page_uses_one_shared_summary_instead_of_four_quorum_reads(observed):
+    console, _, _, _, calls = observed
+    app = create_app(mesh_members=console.members)
+    app.extensions["cluster_console"] = console
+    client = app.test_client()
+    rows = client.get("/api/cluster").get_json()["nodes"]
+    assert len(rows) == 4 and all(row["online"] for row in rows)
+    client.get("/api/communication/distributed")
+    assert [path for path, _ in calls] == ["/cluster?summary=1"]
+
+
 def test_console_api_reports_real_role_commit_and_rejects_legacy_mode(observed):
     console, _, _, _, _ = observed
     app = create_app(mesh_members=console.members)
@@ -102,6 +123,18 @@ def test_console_api_reports_real_role_commit_and_rejects_legacy_mode(observed):
     assert legacy.post("/api/communication/distributed/roles", json={"role": "triage", "node_id": "b"}).status_code == 400
 
 
+def test_failover_observation_retries_transient_network_errors():
+    console = ClusterConsole({"a": "http://a", "b": "http://b", "c": "http://c"})
+    attempts = []
+    def observe():
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise OSError("election response dropped")
+        return {"finished": True}
+    assert console._until(observe, 2) == {"finished": True}
+    assert len(attempts) == 2
+
+
 def test_board_recovery_is_armed_before_killing_the_service(tmp_path):
     commands = []
     def run(args, **kwargs):
@@ -109,9 +142,9 @@ def test_board_recovery_is_armed_before_killing_the_service(tmp_path):
         return subprocess.CompletedProcess(args, 0, stdout="")
     agent = BoardAgent(tmp_path, runner=run)
     result = agent.execute({"action": "failover", "deployment": "a" * 32, "node_id": "uno_1"})
-    assert commands[0][0] == "systemd-run" and "--on-active=25s" in commands[0]
+    assert commands[0][0] == "systemd-run" and "--on-active=60s" in commands[0]
     assert commands[1][2] == "kill" and commands[2][2] == "stop"
-    assert result["automatic_recovery_seconds"] == 25
+    assert result["automatic_recovery_seconds"] == 60
 
 
 def test_distributed_pipeline_uses_committed_trace_instead_of_legacy_outbox(monkeypatch):
