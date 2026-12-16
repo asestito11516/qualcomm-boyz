@@ -83,7 +83,7 @@ def test_finished_run_has_its_verdict():
     report = {"triage": {"result": "fail", "classification": "dut_defect", "tag": "DUT"},
               "report": {"summary": "Simulated run failed: dut defect (80% confidence). Tagged DUT."}}
     [run] = follow_runs(reached(dict.fromkeys(ROLES, "done"), report=report))
-    assert run["state"] == "done" and run["role"] is None
+    assert (run["state"], run["label"], run["role"]) == ("failed", "Failed", None)
     assert run["verdict"] == {"result": "failed", "classification": "dut_defect", "tag": "DUT",
                               "summary": report["report"]["summary"]}
 
@@ -160,7 +160,7 @@ def test_dashboard_address_follows_a_run_to_its_verdict(client):
     for role in ROLES:
         nodes[role].tick()
     body = client.get("/api/dashboard?n=2").get_json()
-    assert body["summary"]["running"] == 0 and body["latest"]["state"] == "done"
+    assert body["summary"]["running"] == 0 and body["latest"]["state"] == "failed"
     assert len(body["verdicts"]) == 2
     assert (body["verdicts"][0]["name"], body["verdicts"][0]["tag"]) == ("dash", "DUT")
     assert body["summary"]["nodes_online"] == 4 and body["health"]["healthy"] is True
