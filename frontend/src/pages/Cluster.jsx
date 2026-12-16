@@ -322,11 +322,18 @@ function Results({ roles, nodes }) {
 }
 
 function ResultRow({ role, row, open, onToggle }) {
+  let status = row.state === "pending" && row.retry_of ? "retrying" : row.state;
+  if (status === "done") {
+    status = "processed";
+    if (role === "reasoner_reporter" && row.payload?.report) {
+      status = row.payload.triage?.result === "pass" ? "done" : "failed";
+    }
+  }
   return (
     <>
       <tr>
         <td><code title={row.message_id}>{row.message_id.slice(0, 8)}</code></td>
-        <td><Badge status={row.state} /></td>
+        <td><Badge status={status} /></td>
         <td className="wrap">
           {row.error ? <span className="cell-error" title={row.error}>{row.error}</span> : summary(role, row)}
         </td>

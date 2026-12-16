@@ -56,6 +56,9 @@ def test_retry_backoff_survives_restart_and_station_cap_escalates(cluster):
     cycle()
     assert not nodes["reasoner_reporter"].results()
     assert [row["state"] for row in nodes["executor"].results()] == ["done", "pending"]
+    dashboard = build_dashboard([], {role: node.results() for role, node in nodes.items()}, {"healthy": True}, [])
+    assert dashboard["current"][0]["label"] == "Retrying"
+    assert dashboard["verdicts"] == []
 
     clock.now = 101
     cycle()  # Retry 1 reaches triage and fails.
@@ -82,6 +85,8 @@ def test_retry_backoff_survives_restart_and_station_cap_escalates(cluster):
     assert sum(row["action"] == "retry_escalated" for row in audit) == 1
     dashboard = build_dashboard([], {role: node.results() for role, node in nodes.items()}, {"healthy": True}, [])
     assert len(dashboard["verdicts"]) == 1
+    assert dashboard["latest"]["label"] == "Failed"
+    assert dashboard["current"] == []
     assert [item["kind"] for item in dashboard["attention"]] == ["retry_escalated"]
 
 
@@ -100,6 +105,7 @@ def test_recovered_run_reports_pass_once(cluster, monkeypatch):
     assert report["payload"]["retry"]["attempt"] == 2
     dashboard = build_dashboard([], {role: node.results() for role, node in nodes.items()}, {"healthy": True}, [])
     assert dashboard["latest"]["verdict"]["result"] == "passed"
+    assert dashboard["latest"]["label"] == "Done"
     assert dashboard["attention"] == []
 
 

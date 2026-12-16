@@ -6,7 +6,7 @@ import { formatTime } from "./format.js";
 const TONE = {
   passed: "good", done: "good", valid: "good", online: "good", completed: "good",
   failed: "bad", error: "bad", invalid: "bad", offline: "bad",
-  missing: "warn", stale: "warn", awaiting_approval: "warn", pending: "info",
+  missing: "warn", stale: "warn", awaiting_approval: "warn", pending: "info", retrying: "info",
   recorded: "info", not_stored: "neutral", no_reading: "neutral", not_checked: "neutral",
   pass: "good", dut_defect: "bad", station_setup: "warn", intermittent: "warn", unknown: "neutral",
   warning: "warn", blocked: "warn", healthy: "good", unhealthy: "bad",

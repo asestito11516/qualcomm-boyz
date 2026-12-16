@@ -22,6 +22,7 @@ from datetime import datetime, timezone
 from .cluster.classifier import TAGS
 from .cluster.contract import ROLES, next_message_id
 from .cluster.health import STATION_TAG, problems
+from .cluster.retry import eligible
 
 # Where a run is, in words an operator needs no training to read. The
 # state names follow run_state/states.json where one fits.
@@ -29,10 +30,11 @@ STATE_LABEL = {
     "run": "Running",
     "evaluate": "Measuring",
     "triage": "Classifying",
-    "retry": "Waiting to retry",
+    "retry": "Retrying",
     "report": "Writing report",
     "await_approval": "Waiting for your approval",
-    "done": "Finished",
+    "done": "Done",
+    "failed": "Failed",
     "blocked": "Blocked: station unhealthy",
     "error": "Stopped by an error",
 }
@@ -110,6 +112,13 @@ def follow_runs(results):
             if ((retry.get("payload") or {}).get("retry") or {}).get("escalated"):
                 del chain["monitor"], chain["triage"]
         steps = list(chain)
+        triage_row = rows["triage"].get(chain.get("triage"), {})
+        triage_payload = triage_row.get("payload") or {}
+        retry_info = triage_payload.get("retry")
+        retrying = retry is not None or (
+            isinstance(retry_info, dict) and "root_message_id" in retry_info
+            and eligible(triage_payload.get("triage"))
+        )
         for index, (role, message_id) in enumerate(chain.items()):
             row = rows[role].get(message_id)
             later = steps[index + 1:]
@@ -118,7 +127,7 @@ def follow_runs(results):
                 continue
             if row is None:
                 # Not delivered yet: on its way, or the node is down.
-                run["state"], run["role"] = _ROLE_STATE[role], role
+                run["state"], run["role"] = "retry" if retrying else _ROLE_STATE[role], role
                 run["detail"] = (f"the {role} is offline; the run continues when it is back"
                                  if results.get(role) is None else f"on its way to the {role}")
                 break
@@ -126,7 +135,7 @@ def follow_runs(results):
                 continue
             run["role"] = role
             if row["state"] == "pending":
-                run["state"] = "retry" if row.get("retry_of") else _ROLE_STATE[role]
+                run["state"] = "retry" if retrying else _ROLE_STATE[role]
             elif row["state"] == "awaiting_approval":
                 run["state"] = "await_approval"
                 run["detail"] = f"tier 3 action {first.get('action')} needs a local operator approval"
@@ -138,13 +147,13 @@ def follow_runs(results):
         else:
             report = (row.get("payload") or {})
             triage = report.get("triage") or {}
-            run["state"] = "done"
             run["verdict"] = {
                 "result": "passed" if triage.get("result") == "pass" else "failed",
                 "classification": triage.get("classification"),
                 "tag": triage.get("tag") or TAGS.get(triage.get("classification")),
                 "summary": (report.get("report") or {}).get("summary", ""),
             }
+            run["state"] = "done" if run["verdict"]["result"] == "passed" else "failed"
             if (report.get("report") or {}).get("retry_escalated"):
                 run["escalated"] = True
         run["label"] = STATE_LABEL[run["state"]]
@@ -213,7 +222,7 @@ def recent_verdicts(runs, run_files, n=DEFAULT_VERDICTS):
 #####################################################
 def build_dashboard(nodes, results, health, run_files, n=DEFAULT_VERDICTS):
     runs = follow_runs(results)
-    current = [r for r in runs if r["state"] not in ("done", "blocked", "error")]
+    current = [r for r in runs if r["state"] not in ("done", "failed", "blocked", "error")]
     approvals = [r for r in runs if r["state"] == "await_approval"]
     verdicts = recent_verdicts(runs, run_files, n)
 

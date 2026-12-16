@@ -251,7 +251,7 @@ function Running({ current, latest, now }) {
           <Icon name="pause" size={28} />
           <p>Nothing is running</p>
           {latest && (
-            <p className="muted small">Last run {latest.run_id}: {latest.label.toLowerCase()}, {timeAgo(latest.received_at, now)}</p>
+            <p className="muted small">Last run {latest.run_id}: {latest.label}, {timeAgo(latest.received_at, now)}</p>
           )}
         </div>
       )}
