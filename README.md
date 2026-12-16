@@ -327,3 +327,23 @@ These pieces are in the package, but nothing calls them yet:
 - No code turns a preset into executor commands, or the cluster's results
   into a run file. Presets name pins `D2`, `A0`, while station limits use
   numbers like `2`, so a mapping is needed when that is built.
+
+## What we'd work on next
+
+**1. Close the gaps our testing found**
+- **Better fault diagnosis.** Catch stuck sensors, which currently pass, and tell drift and unresponsive devices apart from other failures.
+- **Smarter re-runs.** Today only failures classified as intermittent are re-run. We'd let engineers choose which failure types qualify, still within their retry limit.
+- **Live cross-station summaries.** Build the summary from completed cluster runs instead of example runs.
+- **Cluster-wide safe stop.** Add one control that halts every station, with a measured stop time.
+
+**2. Move from simulated devices to real circuits**
+- Connect a hardware adapter and test real boards with a pilot team, keeping the same hard limits and human approvals.
+
+**3. Add features we scoped out of v1**
+- **Plain-language test setup:** describe a test in words, then review it before it runs.
+- **Report delivery:** send reports to email, Slack or a ticket system.
+- **Ask the station:** ask questions such as "why did run 42 fail?"
+- **Offline mode:** fall back to a small local model when the cloud is unavailable.
+- **On-device anomaly detection:** use Edge Impulse to flag unusual measurements on the board itself.
+
+**Longer term:** precision bench instruments, regulated test records and multi-site fleets.
